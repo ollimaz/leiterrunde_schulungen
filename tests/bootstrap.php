@@ -9,7 +9,14 @@ declare(strict_types=1);
 
 
 if (!interface_exists(\OCP\IUser::class)) {
-	eval('namespace OCP\\AppFramework\\Db; abstract class QBMapper {} abstract class Entity {}');
+	eval('namespace OCP\\AppFramework\\Db; abstract class QBMapper {} abstract class Entity {
+		public function __call(string $name, array $args) {
+			if (str_starts_with($name, "get")) { $p = lcfirst(substr($name, 3)); return $this->$p ?? null; }
+			if (str_starts_with($name, "set")) { $p = lcfirst(substr($name, 3)); $this->$p = $args[0] ?? null; return null; }
+			throw new \Exception("Unknown method $name");
+		}
+		protected function addType(string $fieldName, string $type): void {}
+	}');
 	eval('namespace OCP; interface IUser { public function getUID(): ?string; public function getEMailAddress(): ?string; public function getDisplayName(): string; }');
 	eval('namespace OCP; interface IL10N { public function t(string $text, array $parameters = []): string; public function n(string $text_singular, string $text_plural, int $count, array $parameters = []): string; }');
 	eval('namespace OCP; interface IAppConfig { public function getValueString(string $app, string $key, string $default = "", bool $lazy = false): string; public function setValueString(string $app, string $key, string $value, bool $sensitive = false): void; }');
@@ -24,7 +31,14 @@ if (!interface_exists(\OCP\IDBConnection::class)) {
 }
 
 if (!class_exists(\OCP\AppFramework\Db\QBMapper::class)) {
-	eval('namespace OCP\\AppFramework\\Db; abstract class QBMapper {} abstract class Entity {}');
+	eval('namespace OCP\\AppFramework\\Db; abstract class QBMapper {} abstract class Entity {
+		public function __call(string $name, array $args) {
+			if (str_starts_with($name, "get")) { $p = lcfirst(substr($name, 3)); return $this->$p ?? null; }
+			if (str_starts_with($name, "set")) { $p = lcfirst(substr($name, 3)); $this->$p = $args[0] ?? null; return null; }
+			throw new \Exception("Unknown method $name");
+		}
+		protected function addType(string $fieldName, string $type): void {}
+	}');
 }
 
 spl_autoload_register(static function (string $class): void {

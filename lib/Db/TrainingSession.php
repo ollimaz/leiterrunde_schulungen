@@ -17,11 +17,13 @@ class TrainingSession extends BaseEntity {
 	protected string $hours = '0';
 	protected string $title = '';
 	protected ?string $notes = null;
+	protected ?int $organisationId = null;
 	protected string $createdBy = '';
 	protected int $createdAt = 0;
 
 	public function __construct() {
 		$this->addType('typeId', 'integer');
+		$this->addType('organisationId', 'integer');
 		$this->addType('createdAt', 'integer');
 	}
 }

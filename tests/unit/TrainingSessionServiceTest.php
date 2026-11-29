@@ -13,6 +13,7 @@ use OCA\Leiterrunde\Db\PersonMapper;
 use OCA\Leiterrunde\Exception\ApiException;
 use OCA\Leiterrunde\Service\AuditService;
 use OCA\Leiterrunde\Service\PermissionService;
+use OCA\LeiterrundeSchulungen\Db\TrainingOrganisationMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingRecord;
 use OCA\LeiterrundeSchulungen\Db\TrainingRecordMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingSession;
@@ -31,6 +32,7 @@ class TrainingSessionServiceTest extends TestCase {
 	private TrainingRecordMapper $records;
 	private TrainingTypeMapper $types;
 	private PersonMapper $persons;
+	private TrainingOrganisationMapper $orgs;
 	private IDBConnection $db;
 	private AuditService $audit;
 	private TrainingSessionService $service;
@@ -44,10 +46,11 @@ class TrainingSessionServiceTest extends TestCase {
 		$this->records = $this->createMock(TrainingRecordMapper::class);
 		$this->types = $this->createMock(TrainingTypeMapper::class);
 		$this->persons = $this->createMock(PersonMapper::class);
+		$this->orgs = $this->createMock(TrainingOrganisationMapper::class);
 		$this->db = $this->createMock(IDBConnection::class);
 		$this->audit = $this->createMock(AuditService::class);
 		$this->service = new TrainingSessionService($this->perm, $this->sessions, $this->records,
-			$this->types, $this->persons, $this->db, $this->audit);
+			$this->types, $this->persons, $this->orgs, $this->db, $this->audit);
 	}
 
 	public function testValidationNormalizesSharedFields(): void {

@@ -13,6 +13,7 @@ use OCA\Leiterrunde\Db\PersonMapper;
 use OCA\Leiterrunde\Exception\ApiException;
 use OCA\Leiterrunde\Service\AuditService;
 use OCA\Leiterrunde\Service\PermissionService;
+use OCA\LeiterrundeSchulungen\Db\TrainingOrganisationMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingRecordMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingSessionMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
@@ -25,6 +26,7 @@ class TrainingSessionService {
 		private TrainingRecordMapper $records,
 		private TrainingTypeMapper $types,
 		private PersonMapper $persons,
+		private TrainingOrganisationMapper $orgs,
 		private IDBConnection $db,
 		private AuditService $audit,
 	) {
@@ -54,13 +56,17 @@ class TrainingSessionService {
 		)];
 	}
 
-	public function create(int $typeId, string $date, float $hours, string $title, array $personIds, ?string $notes): array {
+	public function create(int $typeId, string $date, float $hours, string $title, array $personIds, ?string $notes, ?int $organisationId = null): array {
 		$this->perm->require('training.records.submitOther');
 		$uid = $this->perm->requireLoggedIn()->getUID();
 		$data = self::validate($typeId, $date, $hours, $title, $personIds, $notes);
+		$data['organisation_id'] = $organisationId;
 		$type = $this->types->find($typeId);
 		if (!$type->getActive()) {
 			throw new ApiException('Training type is inactive', 422);
+		}
+		if ($organisationId !== null) {
+			$this->orgs->find($organisationId);
 		}
 		foreach ($personIds as $personId) {
 			$this->persons->find($personId);

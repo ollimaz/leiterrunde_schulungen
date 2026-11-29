@@ -42,6 +42,7 @@ class TrainingRecordMapper extends QBMapper {
 		$record->setAttendedDate($session->getAttendedDate());
 		$record->setHours($session->getHours());
 		$record->setTitle($session->getTitle());
+		$record->setOrganisationId($session->getOrganisationId());
 		$record->setStatus('pending');
 		$record->setCreatedBy($uid);
 		$record->setCreatedAt(time());

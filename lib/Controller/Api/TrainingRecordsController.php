@@ -13,6 +13,7 @@ use OCA\Leiterrunde\AppInfo\Application;
 use OCA\Leiterrunde\Controller\Api\ApiController;
 use OCA\LeiterrundeSchulungen\Db\TrainingRecord;
 use OCA\LeiterrundeSchulungen\Db\TrainingRecordMapper;
+use OCA\LeiterrundeSchulungen\Db\TrainingOrganisationMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
 use OCA\Leiterrunde\Exception\ApiException;
 use OCA\Leiterrunde\Service\AuditService;
@@ -42,6 +43,7 @@ class TrainingRecordsController extends ApiController {
 		private SettingsService $settings,
 		private \OCA\Leiterrunde\Db\PersonMapper $personMapper,
 		private \OCA\LeiterrundeSchulungen\Service\TrainingSessionService $sessions,
+		private TrainingOrganisationMapper $orgMapper,
 	) {
 		parent::__construct(Application::APP_ID, $request, $logger);
 	}
@@ -59,9 +61,9 @@ class TrainingRecordsController extends ApiController {
 	}
 
 	#[NoAdminRequired]
-	public function createSession(int $type_id, string $attended_date, float $hours, string $title, array $person_ids, ?string $notes = null): JSONResponse {
+	public function createSession(int $type_id, string $attended_date, float $hours, string $title, array $person_ids, ?string $notes = null, ?int $organisation_id = null): JSONResponse {
 		return $this->wrap(fn () => new JSONResponse(
-			$this->sessions->create($type_id, $attended_date, $hours, $title, $person_ids, $notes), Http::STATUS_CREATED
+			$this->sessions->create($type_id, $attended_date, $hours, $title, $person_ids, $notes, $organisation_id), Http::STATUS_CREATED
 		));
 	}
 
@@ -100,8 +102,9 @@ class TrainingRecordsController extends ApiController {
 		?float $hours = null,
 		?string $title = null,
 		?string $notes = null,
+		?int $organisation_id = null,
 	): JSONResponse {
-		return $this->wrap(function () use ($person_id, $type_id, $attended_date, $hours, $title, $notes) {
+		return $this->wrap(function () use ($person_id, $type_id, $attended_date, $hours, $title, $notes, $organisation_id) {
 			$own = $this->perm->currentPerson();
 			$isOwn = $own !== null && $own->getId() === $person_id;
 			if ($isOwn) {
@@ -123,6 +126,10 @@ class TrainingRecordsController extends ApiController {
 			$r->setHours(number_format((float)($hours ?? 0), 2, '.', ''));
 			$r->setTitle($title);
 			$r->setNotes($notes);
+			if ($organisation_id !== null) {
+				$this->orgMapper->find($organisation_id);
+				$r->setOrganisationId($organisation_id);
+			}
 			$r->setStatus('pending');
 			$r->setCreatedBy($user->getUID());
 			$r->setCreatedAt(time());
@@ -191,8 +198,9 @@ class TrainingRecordsController extends ApiController {
 		?float $hours = null,
 		?string $title = null,
 		?string $notes = null,
+		?int $organisation_id = null,
 	): JSONResponse {
-		return $this->wrap(function () use ($id, $type_id, $attended_date, $hours, $title, $notes) {
+		return $this->wrap(function () use ($id, $type_id, $attended_date, $hours, $title, $notes, $organisation_id) {
 			$r = $this->mapper->find($id);
 			$this->assertCanMutate($r);
 			\OCA\LeiterrundeSchulungen\Service\TrainingSessionService::assertRecordFields($r, $type_id, $attended_date, $hours, $title);
@@ -216,6 +224,13 @@ class TrainingRecordsController extends ApiController {
 			}
 			if ($notes !== null) {
 				$r->setNotes($notes);
+			}
+			// PATCH semantics: omitted leaves the value, explicit null clears it.
+			if (array_key_exists('organisation_id', $this->request->getParams())) {
+				if ($organisation_id !== null) {
+					$this->orgMapper->find($organisation_id);
+				}
+				$r->setOrganisationId($organisation_id);
 			}
 			$r = $this->mapper->update($r);
 			$this->audit->diff('training_record', $r->getId(), $before, $r->jsonSerialize());

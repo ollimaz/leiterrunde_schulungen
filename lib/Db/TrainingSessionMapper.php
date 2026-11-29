@@ -42,6 +42,7 @@ class TrainingSessionMapper extends QBMapper {
 		$session->setHours($data['hours']);
 		$session->setTitle($data['title']);
 		$session->setNotes($data['notes']);
+		$session->setOrganisationId($data['organisation_id'] ?? null);
 		$session->setCreatedBy($uid);
 		$session->setCreatedAt(time());
 		return $this->insert($session);

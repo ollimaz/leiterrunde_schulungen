@@ -26,6 +26,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setTitle(?string $v)
  * @method ?string getNotes()
  * @method void setNotes(?string $v)
+ * @method ?int getOrganisationId()
+ * @method void setOrganisationId(?int $v)
  * @method ?int getFileId()
  * @method void setFileId(?int $v)
  * @method ?string getFileOwner()
@@ -53,6 +55,7 @@ class TrainingRecord extends BaseEntity {
 	protected string $hours = '0';
 	protected ?string $title = null;
 	protected ?string $notes = null;
+	protected ?int $organisationId = null;
 	protected ?int $fileId = null;
 	protected ?string $fileOwner = null;
 	protected ?string $fileName = null;
@@ -67,6 +70,7 @@ class TrainingRecord extends BaseEntity {
 		$this->addType('personId', 'integer');
 		$this->addType('sessionId', 'integer');
 		$this->addType('typeId', 'integer');
+		$this->addType('organisationId', 'integer');
 		$this->addType('fileId', 'integer');
 		$this->addType('decidedAt', 'integer');
 		$this->addType('createdAt', 'integer');
