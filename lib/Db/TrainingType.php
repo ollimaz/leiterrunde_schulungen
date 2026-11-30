@@ -18,8 +18,10 @@ use OCP\AppFramework\Db\Entity;
  * @method void setName(string $v)
  * @method int getValidityMonths()
  * @method void setValidityMonths(int $v)
- * @method bool getCountsHours()
- * @method void setCountsHours(bool $v)
+ * @method string getMinHours()
+ * @method void setMinHours(string $v)
+ * @method ?int getParentId()
+ * @method void setParentId(?int $v)
  * @method bool getRequired()
  * @method void setRequired(bool $v)
  * @method bool getRequiredForEvent()
@@ -32,7 +34,8 @@ use OCP\AppFramework\Db\Entity;
 class TrainingType extends BaseEntity {
 	protected string $name = '';
 	protected int $validityMonths = 0;
-	protected bool $countsHours = false;
+	protected string $minHours = '0';
+	protected ?int $parentId = null;
 	protected bool $required = false;
 	protected bool $requiredForEvent = false;
 	protected int $sort = 0;
@@ -40,7 +43,7 @@ class TrainingType extends BaseEntity {
 
 	public function __construct() {
 		$this->addType('validityMonths', 'integer');
-		$this->addType('countsHours', 'boolean');
+		$this->addType('parentId', 'integer');
 		$this->addType('required', 'boolean');
 		$this->addType('requiredForEvent', 'boolean');
 		$this->addType('sort', 'integer');

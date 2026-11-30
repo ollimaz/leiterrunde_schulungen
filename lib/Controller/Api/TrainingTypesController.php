@@ -45,21 +45,26 @@ class TrainingTypesController extends ApiController {
 	public function create(
 		string $name,
 		int $validity_months = 0,
-		bool $counts_hours = false,
+		float $min_hours = 0,
+		?int $parent_id = null,
 		bool $required = false,
 		bool $required_for_event = false,
 		int $sort = 0,
 		bool $active = true,
 	): JSONResponse {
-		return $this->wrap(function () use ($name, $validity_months, $counts_hours, $required, $required_for_event, $sort, $active) {
+		return $this->wrap(function () use ($name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active) {
 			$this->perm->require('training.types.write');
-			if (trim($name) === '' || $validity_months < 0) {
-				throw new ApiException('Name required, validity >= 0', 422);
+			if (trim($name) === '' || $validity_months < 0 || !is_finite($min_hours) || $min_hours < 0 || $min_hours > 9999.99) {
+				throw new ApiException('Name required, validity >= 0, min_hours between 0 and 9999.99', 422);
+			}
+			if ($parent_id !== null) {
+				$this->mapper->find($parent_id);
 			}
 			$t = new TrainingType();
 			$t->setName(trim($name));
 			$t->setValidityMonths($validity_months);
-			$t->setCountsHours($counts_hours);
+			$t->setMinHours(number_format($min_hours, 2, '.', ''));
+			$t->setParentId($parent_id);
 			$t->setRequired($required);
 			$t->setRequiredForEvent($required_for_event);
 			$t->setSort($sort);
@@ -73,13 +78,14 @@ class TrainingTypesController extends ApiController {
 		int $id,
 		?string $name = null,
 		?int $validity_months = null,
-		?bool $counts_hours = null,
+		?float $min_hours = null,
+		?int $parent_id = null,
 		?bool $required = null,
 		?bool $required_for_event = null,
 		?int $sort = null,
 		?bool $active = null,
 	): JSONResponse {
-		return $this->wrap(function () use ($id, $name, $validity_months, $counts_hours, $required, $required_for_event, $sort, $active) {
+		return $this->wrap(function () use ($id, $name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active) {
 			$this->perm->require('training.types.write');
 			$t = $this->mapper->find($id);
 			if ($name !== null) {
@@ -88,8 +94,16 @@ class TrainingTypesController extends ApiController {
 			if ($validity_months !== null) {
 				$t->setValidityMonths($validity_months);
 			}
-			if ($counts_hours !== null) {
-				$t->setCountsHours($counts_hours);
+			if ($min_hours !== null) {
+				if (!is_finite($min_hours) || $min_hours < 0 || $min_hours > 9999.99) {
+					throw new ApiException('min_hours must be between 0 and 9999.99', 422);
+				}
+				$t->setMinHours(number_format($min_hours, 2, '.', ''));
+			}
+			// PATCH semantics: omitted leaves the value, explicit null clears it.
+			if (array_key_exists('parent_id', $this->request->getParams())) {
+				$this->assertNoCycle($id, $parent_id);
+				$t->setParentId($parent_id);
 			}
 			if ($required !== null) {
 				$t->setRequired($required);
@@ -108,6 +122,18 @@ class TrainingTypesController extends ApiController {
 			}
 			return $this->mapper->update($t)->jsonSerialize();
 		});
+	}
+
+	/** Walking up from $parentId must never reach $id again; also validates existence. */
+	private function assertNoCycle(int $id, ?int $parentId): void {
+		$seen = [$id => true];
+		while ($parentId !== null) {
+			if (isset($seen[$parentId])) {
+				throw new ApiException('Hierarchy must not contain cycles', 422);
+			}
+			$seen[$parentId] = true;
+			$parentId = $this->mapper->find($parentId)->getParentId();
+		}
 	}
 
 	#[NoAdminRequired]

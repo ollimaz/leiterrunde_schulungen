@@ -118,6 +118,9 @@ class TrainingRecordsController extends ApiController {
 			if ($d === false) {
 				throw new ApiException('Invalid date (YYYY-MM-DD)', 422);
 			}
+			if ($hours !== null && (!is_finite($hours) || $hours < 0 || $hours > 9999.99)) {
+				throw new ApiException('Invalid hours', 422);
+			}
 			$user = $this->perm->requireLoggedIn();
 			$r = new TrainingRecord();
 			$r->setPersonId($person_id);
@@ -217,6 +220,9 @@ class TrainingRecordsController extends ApiController {
 				$r->setAttendedDate($d->format('Y-m-d'));
 			}
 			if ($hours !== null) {
+				if (!is_finite($hours) || $hours < 0 || $hours > 9999.99) {
+					throw new ApiException('Invalid hours', 422);
+				}
 				$r->setHours(number_format((float)$hours, 2, '.', ''));
 			}
 			if ($title !== null) {

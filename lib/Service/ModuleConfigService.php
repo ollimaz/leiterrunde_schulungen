@@ -15,7 +15,6 @@ use OCP\IAppConfig;
 class ModuleConfigService {
 	private const DEFAULTS = [
 		'warn_days' => '60',
-		'hours_required' => '8',
 		'hours_window_months' => '36',
 		'scope_statuses' => 'aktiv,nwl',
 	];

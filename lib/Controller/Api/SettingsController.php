@@ -21,7 +21,7 @@ use OCP\IRequest;
 use Psr\Log\LoggerInterface;
 
 class SettingsController extends ApiController {
-	private const KEYS = ['warn_days', 'hours_required', 'hours_window_months', 'scope_statuses'];
+	private const KEYS = ['warn_days', 'hours_window_months', 'scope_statuses'];
 
 	public function __construct(
 		IRequest $request,

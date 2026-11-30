@@ -47,6 +47,18 @@ function orgInput(api, value = null) {
 	return { el, get: () => orgId, ready: () => pending || Promise.resolve() };
 }
 
+/* Date input with a "Today" shortcut button. */
+function dateInput(attrs = {}) {
+	const input = h('input', { type: 'date', ...attrs });
+	const el = h('div', { style: 'display:flex; gap:6px; align-items:center' }, input,
+		h('button', { type: 'button', class: 'lr-btn quiet', style: 'white-space:nowrap', onclick: () => {
+			input.value = new Date().toISOString().slice(0, 10);
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			input.dispatchEvent(new Event('change', { bubbles: true }));
+		} }, _t('Today')));
+	return { el, input };
+}
+
 const NAV = [
 	{ route: '#/uebersicht', label: _t('Overview'), cap: 'training.check', icon: 'dashboard' },
 	{ route: '#/mein', label: _t('My training status'), cap: null, icon: 'account' },
@@ -127,10 +139,14 @@ async function viewUebersicht(v, ME, ctx) {
 			title: r.person.last_name + ', ' + r.person.first_name,
 			href: OC.generateUrl('/apps/leiterrunde/') + '#/adressen/' + r.person.id,
 			trailing: badge(r.overall),
-			meta: _t('{ok} of {n} checks valid', { ok: r.types.filter(t => t.state === 'ok').length, n: r.types.length }),
+			meta: _t('{ok} of {n} checks valid', {
+				ok: [...r.types, ...(r.hours || []), r.fz].filter(c => c && c.state === 'ok').length,
+				n: r.types.length + (r.hours || []).length + (r.fz ? 1 : 0),
+			}),
 			sub: h('div', { class: 'lr-checklist' },
 				...r.types.map((t, i) => checkStateLine(typeNames[i], t)),
-				checkStateLine(_t('Hours'), r.hours, r.hours.hours !== undefined ? r.hours.hours + '/' + r.hours.required + ' h' : null),
+				...(r.hours || []).map(hs => checkStateLine(_t('Hours: {name}', { name: hs.name }), hs,
+					hs.hours !== undefined ? hs.hours + '/' + hs.required + ' h' : null)),
 				checkStateLine(_t('CoC'), r.fz)),
 		}),
 		empty: _t('No people found.'),
@@ -207,13 +223,13 @@ async function viewNachweise(v, ME, { api, coreApi }) {
 
 function recordForm(v, ME, { api, coreApi }, r) {
 	const typeSel = h('select', {}, ...TYPES.map(t => h('option', { value: t.id, selected: t.id === r.type_id }, t.name)));
-	const date = h('input', { type: 'date', value: r.attended_date });
+	const date = dateInput({ value: r.attended_date });
 	const hours = h('input', { type: 'number', step: '0.5', min: 0, value: r.hours });
 	const titleI = h('input', { value: r.title || '' });
 	const notes = h('input', { value: r.notes || '' });
 	const org = orgInput(api, r.organisation_id ? { id: r.organisation_id, label: orgName(r.organisation_id) || '#' + r.organisation_id } : null);
 	if (r.session_id) {
-		for (const input of [typeSel, date, hours, titleI]) input.disabled = true;
+		for (const input of [typeSel, date.input, hours, titleI]) input.disabled = true;
 	}
 	const fileRow = h('div', { class: 'lr-actions' },
 		r.file_id ? h('a', { href: OC.generateUrl('/apps/' + APP + '/api/training-records/' + r.id + '/file'), target: '_blank' }, r.file_name || _t('File')) : h('span', { class: 'lr-muted' }, _t('No file')));
@@ -234,12 +250,12 @@ function recordForm(v, ME, { api, coreApi }, r) {
 	} }, _t('Remove file')));
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Edit record') }),
 		h('div', { class: 'lr-form lr-formgrid' },
-			field(_t('Training type'), typeSel, 4), field(_t('Date'), date, 3),
+			field(_t('Training type'), typeSel, 4), field(_t('Date'), date.el, 3),
 			field(_t('Hours'), hours, 2), field(_t('Title'), titleI, 6), field(_t('Organisation'), org.el, 6), field(_t('Notes'), notes, 12),
 			field(_t('File (record)'), fileRow, 12),
 			formActions(
 				h('button', { class: 'lr-btn', onclick: async () => {
-					try { await org.ready(); await api('/training-records/' + r.id, { method: 'PUT', json: { type_id: +typeSel.value, attended_date: date.value, hours: +hours.value || 0, title: titleI.value || null, notes: notes.value || null, organisation_id: org.get() } }); toast(_t('Saved'), false); viewNachweise(v, ME, { api, coreApi }); }
+					try { await org.ready(); await api('/training-records/' + r.id, { method: 'PUT', json: { type_id: +typeSel.value, attended_date: date.input.value, hours: +hours.value || 0, title: titleI.value || null, notes: notes.value || null, organisation_id: org.get() } }); toast(_t('Saved'), false); viewNachweise(v, ME, { api, coreApi }); }
 					catch (e) { toast(e.message); }
 				} }, _t('Save')),
 				h('button', { class: 'lr-btn secondary', onclick: () => viewNachweise(v, ME, { api, coreApi }) }, _t('Cancel')))));
@@ -251,14 +267,19 @@ async function viewTypen(v, ME, { api }) {
 	const typeForm = (t) => {
 		const name = h('input', { value: t ? t.name : '' });
 		const validity = h('input', { type: 'number', min: 0, value: t ? t.validity_months : 0 });
+		const minHours = h('input', { type: 'number', min: 0, step: '0.5', value: t ? +t.min_hours || 0 : 0 });
+		const parent = h('select', {}, h('option', { value: '' }, _t('none')),
+			...TYPES.filter(x => !t || x.id !== t.id).map(x => h('option', { value: x.id, selected: t && t.parent_id === x.id }, x.name)));
 		const mkCheck = (x) => { const c = h('input', { type: 'checkbox' }); c.checked = !!x; return c; };
-		const ch = mkCheck(t ? t.counts_hours : false), rq = mkCheck(t ? t.required : false),
+		const rq = mkCheck(t ? t.required : false),
 			re = mkCheck(t ? t.required_for_event : false), ac = mkCheck(t ? t.active : true);
 		const sort = h('input', { type: 'number', value: t ? t.sort : 0 });
 		v.textContent = '';
 		const save = h('button', { class: 'lr-btn', onclick: async () => {
 			if (!name.value.trim()) { toast(_t('Please enter a name')); return; }
-			const body = { name: name.value, validity_months: +validity.value, sort: +sort.value, counts_hours: ch.checked, required: rq.checked, required_for_event: re.checked, active: ac.checked };
+			const body = { name: name.value, validity_months: +validity.value, sort: +sort.value,
+				min_hours: +minHours.value || 0, parent_id: parent.value === '' ? null : +parent.value,
+				required: rq.checked, required_for_event: re.checked, active: ac.checked };
 			try {
 				if (t) await api('/training-types/' + t.id, { method: 'PUT', json: body });
 				else await api('/training-types', { method: 'POST', json: body });
@@ -271,8 +292,10 @@ async function viewTypen(v, ME, { api }) {
 				field(_t('Name'), name, 6),
 				field(_t('Validity'), validity, 3, _t('Months, 0 = unlimited')),
 				field(_t('Sort order'), sort, 3),
+				field(_t('Minimum hours'), minHours, 3, _t('Required counted hours per account period, 0 = none')),
+				field(_t('Counts also as'), parent, 3, _t('Records also count for the selected type')),
 				h('div', { class: 'lr-f col-12' },
-					checkField(_t('Counts as hours'), ch), checkField(_t('Required for everyone'), rq),
+					checkField(_t('Required for everyone'), rq),
 					checkField(_t('Required for events'), re), checkField(_t('Active'), ac)),
 				formActions(save, cancel)));
 	};
@@ -285,7 +308,12 @@ async function viewTypen(v, ME, { api }) {
 		],
 		headers: [_t('Name'), _t('Validity'), _t('Status'), ''],
 		row: (t) => h('tr', {},
-			leadCell(t.name, [t.counts_hours ? _t('Counts as hours') : null, t.required ? _t('Required') : null, t.required_for_event ? _t('Event-required') : null].filter(Boolean).join(' · ')),
+			leadCell(t.name, [
+				+t.min_hours > 0 ? _t('min. {h} h', { h: +t.min_hours }) : null,
+				t.parent_id ? _t('counts as {name}', { name: (TYPES.find(x => x.id === t.parent_id) || {}).name || '#' + t.parent_id }) : null,
+				t.required ? _t('Required') : null,
+				t.required_for_event ? _t('Event-required') : null,
+			].filter(Boolean).join(' · ')),
 			h('td', {}, t.validity_months === 0 ? _t('unlimited') : _n('%n month', '%n months', t.validity_months)),
 			h('td', {}, badge(t.active ? 'aktiv' : 'inaktiv')),
 			h('td', { class: 'lr-actions' }, canWrite ? menuButton(_t('Actions'), [
@@ -357,12 +385,12 @@ async function viewFz(v, ME, { api, coreApi }) {
 	const canWrite = ME.caps['fz.write'];
 	let pid = null;
 	const pidEl = window.LeiterrundeUI.personPicker({ persons, value: pid, onChange: (id) => { pid = id; } });
-	const issued = h('input', { type: 'date', max: new Date().toISOString().slice(0, 10) });
+	const issued = dateInput({ max: new Date().toISOString().slice(0, 10) });
 	const valid = h('select', {}, ...[36, 60].map(n => h('option', { value: n }, _n('%n month', '%n months', n))));
 	const add = h('button', { class: 'lr-btn', onclick: async () => {
 		if (!pid) { toast(_t('Please select a person')); return; }
-		if (!issued.value) { toast(_t('Please enter the issue date')); return; }
-		try { await api('/fz', { method: 'POST', json: { person_id: +pid, issued_at: issued.value, valid_months: +valid.value } }); toast(_t('Saved'), false); viewFz(v, ME, { api, coreApi }); }
+		if (!issued.input.value) { toast(_t('Please enter the issue date')); return; }
+		try { await api('/fz', { method: 'POST', json: { person_id: +pid, issued_at: issued.input.value, valid_months: +valid.value } }); toast(_t('Saved'), false); viewFz(v, ME, { api, coreApi }); }
 		catch (e) { toast(e.message); }
 	} }, _t('Add'));
 	const lv = listView({
@@ -388,22 +416,22 @@ async function viewFz(v, ME, { api, coreApi }) {
 	lv.setRows(rows);
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Certificates of conduct') }),
 		canWrite ? h('div', { class: 'lr-form lr-formgrid' },
-			field(_t('Person'), pidEl, 6), field(_t('Issued on'), issued, 3), field(_t('Validity'), valid, 3),
+			field(_t('Person'), pidEl, 6), field(_t('Issued on'), issued.el, 3), field(_t('Validity'), valid, 3),
 			formActions(add)) : null,
 		lv.el);
 }
 
 function fzForm(v, ME, { api, coreApi }, r) {
-	const issued = h('input', { type: 'date', max: new Date().toISOString().slice(0, 10), value: r.issued_at });
+	const issued = dateInput({ max: new Date().toISOString().slice(0, 10), value: r.issued_at });
 	const valid = h('select', {}, ...[36, 60].map(n => h('option', { value: n, selected: r.valid_months === n }, _n('%n month', '%n months', n))));
 	const notes = h('input', { value: r.notes || '' });
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Edit certificate of conduct') }),
 		h('div', { class: 'lr-form lr-formgrid' },
-			field(_t('Issued on'), issued, 3), field(_t('Validity'), valid, 3), field(_t('Notes'), notes, 6),
+			field(_t('Issued on'), issued.el, 3), field(_t('Validity'), valid, 3), field(_t('Notes'), notes, 6),
 			formActions(
 				h('button', { class: 'lr-btn', onclick: async () => {
-					if (!issued.value) { toast(_t('Please enter the issue date')); return; }
-					try { await api('/fz/' + r.id, { method: 'PUT', json: { issued_at: issued.value, valid_months: +valid.value, notes: notes.value || null } }); toast(_t('Saved'), false); viewFz(v, ME, { api, coreApi }); }
+					if (!issued.input.value) { toast(_t('Please enter the issue date')); return; }
+					try { await api('/fz/' + r.id, { method: 'PUT', json: { issued_at: issued.input.value, valid_months: +valid.value, notes: notes.value || null } }); toast(_t('Saved'), false); viewFz(v, ME, { api, coreApi }); }
 					catch (e) { toast(e.message); }
 				} }, _t('Save')),
 				h('button', { class: 'lr-btn secondary', onclick: () => viewFz(v, ME, { api, coreApi }) }, _t('Cancel')))));
@@ -425,7 +453,7 @@ async function viewMein(v, ME, { api }) {
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('My training status'),
 		actions: [h('button', { class: 'lr-btn secondary', onclick: () => location.hash = '#/nachweis-neu' }, _t('Submit record'))] }),
 		...st.types.map(t => checkCard(t.name, t.state, t.expires, trainingDetails(t))),
-		checkCard(_t('Training hours'), st.hours.state, st.hours.valid_until, trainingDetails(st.hours, true)),
+		...(st.hours || []).map(hs => checkCard(_t('Training hours: {name}', { name: hs.name }), hs.state, hs.valid_until, trainingDetails(hs, true))),
 		checkCard(_t('Certificate of conduct'), st.fz.state, st.fz.expires, null));
 }
 
@@ -454,8 +482,15 @@ async function viewNachweisNeu(v, ME, { api, coreApi }) {
 		selWrap,
 	] : [];
 	const typeSel = h('select', {}, ...TYPES.map(t => h('option', { value: t.id }, t.name)));
-	const date = h('input', { type: 'date' });
-	const hours = h('input', { type: 'number', step: '0.5', min: 0, value: 0 });
+	const date = dateInput();
+	const units = h('input', { type: 'number', step: '0.5', min: 0, value: 0 });
+	const unitMin = h('select', {}, ...[60, 45, 30].map(m => h('option', { value: m }, _t('à {min} min', { min: m }))));
+	const unitsHint = h('span', {});
+	const updateHint = () => { unitsHint.textContent = '= ' + ((+units.value || 0) * (+unitMin.value) / 60).toFixed(2).replace(/\.?0+$/, '') + ' h'; };
+	units.addEventListener('input', updateHint);
+	units.addEventListener('change', updateHint);
+	unitMin.addEventListener('change', updateHint);
+	updateHint();
 	const titleI = h('input', {});
 	const org = orgInput(api);
 	const file = h('input', { type: 'file', accept: '.pdf,.jpg,.jpeg,.png,.heic' });
@@ -468,7 +503,7 @@ async function viewNachweisNeu(v, ME, { api, coreApi }) {
 		for (const pid of ids) {
 			const fd = new FormData();
 			fd.append('person_id', pid); fd.append('type_id', typeSel.value);
-			fd.append('attended_date', date.value); fd.append('hours', hours.value || 0);
+			fd.append('attended_date', date.input.value); fd.append('hours', (+units.value || 0) * (+unitMin.value) / 60);
 			fd.append('title', titleI.value);
 			if (org.get() !== null) fd.append('organisation_id', org.get());
 			if (file.files[0]) fd.append('file', file.files[0]);
@@ -481,8 +516,8 @@ async function viewNachweisNeu(v, ME, { api, coreApi }) {
 	} }, _t('Submit'));
 	const form = h('div', { class: 'lr-form lr-formgrid' },
 		...personUI,
-		field(_t('Training type'), typeSel, 4), field(_t('Date'), date, 3),
-		field(_t('Hours'), hours, 2), field(_t('Title'), titleI, 6),
+		field(_t('Training type'), typeSel, 4), field(_t('Date'), date.el, 4),
+		field(_t('Units'), units, 2, unitsHint), field(_t('Unit length'), unitMin, 2), field(_t('Title'), titleI, 6),
 		field(_t('Organisation'), org.el, 6),
 		field(_t('File (record)'), file, 6, canOther ? _t('The file is attached to every selected person.') : null),
 		formActions(submit,

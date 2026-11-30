@@ -16,7 +16,7 @@ use OCP\Migration\IRepairStep;
 
 /** Kopiert Modul-Settings aus dem Core-Config-Space (idempotent, nur wenn eigenes leer). */
 class MigrateConfig implements IRepairStep {
-	private const KEYS = ['warn_days', 'hours_required', 'hours_window_months', 'scope_statuses'];
+	private const KEYS = ['warn_days', 'hours_window_months', 'scope_statuses'];
 
 	public function __construct(private IAppConfig $appConfig) {
 	}

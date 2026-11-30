@@ -67,11 +67,13 @@ class TrainingCheckJob extends TimedJob {
 				'Schulung „' . $t['name'] . '“',
 			);
 		}
-		$this->handleCheck(
-			$person, 'hours', $status['hours']['state'],
-			$this->settings->notifyGroups('hours'),
-			'Stundenkonto',
-		);
+		foreach ($status['hours'] as $check) {
+			$this->handleCheck(
+				$person, 'hours:' . $check['type_id'], $check['state'],
+				$this->settings->notifyGroups('hours'),
+				'Stundenkonto „' . $check['name'] . '“',
+			);
+		}
 		$fz = $this->statusService->fzStatus($person, $at);
 		$this->handleCheck(
 			$person, 'fz', $fz['state'],
@@ -91,7 +93,7 @@ class TrainingCheckJob extends TimedJob {
 		}
 		$extraUid = ($notifyPerson && $this->settings->getBool('notify_person')) ? $person->getNcUserId() : null;
 		$name = trim($person->getFirstName() . ' ' . $person->getLastName());
-		$subject = $checkKey === 'fz' ? 'fz_state' : ($checkKey === 'hours' ? 'hours_state' : 'training_state');
+		$subject = $checkKey === 'fz' ? 'fz_state' : (str_starts_with($checkKey, 'hours') ? 'hours_state' : 'training_state');
 		$this->notificationService->notifyState(
 			$subject,
 			[

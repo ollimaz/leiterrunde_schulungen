@@ -67,7 +67,7 @@ class SchulungenModule implements IModule, ITrainingCheckProvider {
 			try {
 				$st = $this->status->personStatus($person, new \DateTimeImmutable('today'));
 				$worst = 'ok';
-				foreach (array_merge($st['types'], [$st['hours'] ?? [], $st['fz'] ?? []]) as $t) {
+				foreach (array_merge($st['types'], $st['hours'] ?? [], [$st['fz'] ?? []]) as $t) {
 					if ($t === []) { continue; }
 					if (in_array($t['state'], ['fail', 'missing'], true)) { $worst = 'fail'; break; }
 					if ($t['state'] === 'warn') { $worst = 'warn'; }
@@ -100,7 +100,7 @@ class SchulungenModule implements IModule, ITrainingCheckProvider {
 					$p = $r['person'];
 					$name = is_object($p) ? $p->getLastName() . ', ' . $p->getFirstName() : ($p['last_name'] ?? '') . ', ' . ($p['first_name'] ?? '');
 					$detail = [];
-				foreach (array_merge($r['types'] ?? [], [$r['hours'] ?? null, $r['fz'] ?? null]) as $t) {
+				foreach (array_merge($r['types'] ?? [], $r['hours'] ?? [], [$r['fz'] ?? null]) as $t) {
 					if ($t === null || $t === []) { continue; }
 					if (in_array($t['state'] ?? 'ok', ['warn', 'fail', 'missing'], true)) { $detail = $t; break; }
 				}

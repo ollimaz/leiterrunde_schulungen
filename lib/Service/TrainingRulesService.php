@@ -56,7 +56,7 @@ class TrainingRulesService {
 	/**
 	 * Stundenkonto.
 	 *
-	 * @param array $records approved records of counts_hours types [['attended_date'=>..,'hours'=>..], ...]
+	 * @param array $records approved records [['attended_date'=>..,'hours'=>..], ...]
 	 * @return array{state: string, hours: float, required: float, expiring_hours: float, window_months: int}
 	 */
 	public function hoursState(array $records, float $required, int $windowMonths, \DateTimeImmutable $at, int $warnDays): array {

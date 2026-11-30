@@ -31,24 +31,36 @@ class TrainingStatusService {
 	}
 
 	/**
-	 * Status aller aktiven, "required"-Typen + Stundenkonto für eine Person.
-	 * @return array{types: array, hours: array, overall: string}
+	 * Status aller aktiven, "required"-Typen + Mindeststunden-Checks + FZ für eine Person.
+	 * @return array{types: array, hours: array, fz: array, overall: string}
 	 */
 	public function personStatus(Person $person, \DateTimeImmutable $at): array {
 		$warnDays = (int)$this->settings->get('warn_days');
 		$records = $this->recordMapper->findApprovedForPerson($person->getId());
+		$allTypes = $this->typeMapper->findAll(true);
+		$contributors = $this->contributorMap($allTypes);
 		$byType = [];
 		foreach ($records as $r) {
 			$byType[$r->getTypeId()][] = $r;
 		}
+		$pool = function (int $typeId) use ($contributors, $byType): array {
+			$out = [];
+			foreach ($contributors[$typeId] ?? [$typeId] as $cid) {
+				foreach ($byType[$cid] ?? [] as $r) {
+					$out[] = $r;
+				}
+			}
+			return $out;
+		};
 		$types = [];
 		$states = [];
-		foreach ($this->typeMapper->findAll(true) as $type) {
+		foreach ($allTypes as $type) {
 			if (!$type->getRequired()) {
 				continue;
 			}
+			$typeRecords = $pool($type->getId());
 			$res = $this->rules->typeState(
-				array_map(static fn ($r) => ['attended_date' => $r->getAttendedDate()], $byType[$type->getId()] ?? []),
+				array_map(static fn ($r) => ['attended_date' => $r->getAttendedDate()], $typeRecords),
 				$type->getValidityMonths(), $at, $warnDays
 			);
 			$types[] = [
@@ -61,17 +73,49 @@ class TrainingStatusService {
 					$record = $this->recordDetails($r);
 					$status = $this->rules->typeState([$record], $type->getValidityMonths(), $at, $warnDays);
 					return $record + ['state' => $status['state'], 'expires' => $status['expires']];
-				}, $byType[$type->getId()] ?? []), static fn (array $r): bool => in_array($r['state'], ['ok', 'warn'], true))),
+				}, $typeRecords), static fn (array $r): bool => in_array($r['state'], ['ok', 'warn'], true))),
 			];
 			$states[] = $res['state'];
 		}
 		$hours = $this->hoursStatus($person, $at);
-		$states[] = $hours['state'];
+		foreach ($hours as $check) {
+			$states[] = $check['state'];
+		}
+		$fz = $this->fzStatus($person, $at);
+		$states[] = $fz['state'];
 		return [
 			'types' => $types,
 			'hours' => $hours,
+			'fz' => $fz,
 			'overall' => $this->rules->overall($states),
 		];
+	}
+
+	/**
+	 * Für jeden Typ die Liste der Typ-IDs, deren Nachweise für ihn zählen:
+	 * er selbst plus alle Typen, die ihn (transitiv) als parent_id haben.
+	 * @param TrainingType[] $types
+	 * @return array<int, int[]>
+	 */
+	private function contributorMap(array $types): array {
+		$byId = [];
+		foreach ($types as $t) {
+			$byId[$t->getId()] = $t;
+		}
+		$map = [];
+		foreach ($types as $t) {
+			$map[$t->getId()] = [$t->getId()];
+		}
+		foreach ($types as $t) {
+			$chain = [$t->getId() => true];
+			$pid = $t->getParentId();
+			while ($pid !== null && isset($byId[$pid]) && !isset($chain[$pid])) {
+				$map[$pid][] = $t->getId();
+				$chain[$pid] = true;
+				$pid = $byId[$pid]->getParentId();
+			}
+		}
+		return $map;
 	}
 
 	private function recordDetails(\OCA\LeiterrundeSchulungen\Db\TrainingRecord $record): array {
@@ -84,26 +128,40 @@ class TrainingStatusService {
 		];
 	}
 
+	/**
+	 * Mindeststunden-Checks: für jeden aktiven Typ mit min_hours > 0 werden die
+	 * Stunden aller Nachweise seines Typs und seiner Kind-Typen im
+	 * konfigurierten Zeitraum aufsummiert.
+	 * @return array<int, array>
+	 */
 	public function hoursStatus(Person $person, \DateTimeImmutable $at): array {
 		$warnDays = (int)$this->settings->get('warn_days');
-		$hourTypeIds = [];
-		foreach ($this->typeMapper->findAll(true) as $type) {
-			if ($type->getCountsHours()) {
-				$hourTypeIds[] = $type->getId();
-			}
-		}
-		$records = [];
+		$types = $this->typeMapper->findAll(true);
+		$contributors = $this->contributorMap($types);
+		$byType = [];
 		foreach ($this->recordMapper->findApprovedForPerson($person->getId()) as $r) {
-			if (in_array($r->getTypeId(), $hourTypeIds, true)) {
-				$records[] = $this->recordDetails($r);
-			}
+			$byType[$r->getTypeId()][] = $this->recordDetails($r);
 		}
-		return $this->rules->hoursState(
-			$records,
-			(float)$this->settings->get('hours_required'),
-			(int)$this->settings->get('hours_window_months'),
-			$at, $warnDays
-		);
+		$checks = [];
+		foreach ($types as $type) {
+			$minHours = (float)$type->getMinHours();
+			if ($minHours <= 0) {
+				continue;
+			}
+			$pool = [];
+			foreach ($contributors[$type->getId()] ?? [] as $cid) {
+				foreach ($byType[$cid] ?? [] as $r) {
+					$pool[] = $r;
+				}
+			}
+			$checks[] = ['type_id' => $type->getId(), 'name' => $type->getName()]
+				+ $this->rules->hoursState(
+					$pool, $minHours,
+					(int)$this->settings->get('hours_window_months'),
+					$at, $warnDays
+				);
+		}
+		return $checks;
 	}
 
 	/** @return array{state: string, issued: ?string, expires: ?string} */
@@ -145,18 +203,26 @@ class TrainingStatusService {
 	public function betreuerCheck(Person $person, \DateTimeImmutable $at, bool $fzDetails): array {
 		$warnDays = (int)$this->settings->get('warn_days');
 		$records = $this->recordMapper->findApprovedForPerson($person->getId());
+		$allTypes = $this->typeMapper->findAll(true);
+		$contributors = $this->contributorMap($allTypes);
 		$byType = [];
 		foreach ($records as $r) {
 			$byType[$r->getTypeId()][] = $r;
 		}
 		$types = [];
 		$states = [];
-		foreach ($this->typeMapper->findAll(true) as $type) {
+		foreach ($allTypes as $type) {
 			if (!$type->getRequiredForEvent()) {
 				continue;
 			}
+			$typeRecords = [];
+			foreach ($contributors[$type->getId()] ?? [$type->getId()] as $cid) {
+				foreach ($byType[$cid] ?? [] as $r) {
+					$typeRecords[] = $r;
+				}
+			}
 			$res = $this->rules->typeState(
-				array_map(static fn ($r) => ['attended_date' => $r->getAttendedDate()], $byType[$type->getId()] ?? []),
+				array_map(static fn ($r) => ['attended_date' => $r->getAttendedDate()], $typeRecords),
 				$type->getValidityMonths(), $at, $warnDays
 			);
 			$types[] = [
@@ -193,10 +259,9 @@ class TrainingStatusService {
 		$out = [];
 		foreach ($persons as $p) {
 			$status = $this->personStatus($p, $at);
-			$fz = $this->fzStatus($p, $at);
-			$fzOut = ['state' => $fz['state']];
+			$fzOut = ['state' => $status['fz']['state']];
 			if ($fzExpiry) {
-				$fzOut['expires'] = $fz['expires'];
+				$fzOut['expires'] = $status['fz']['expires'];
 			}
 			$out[] = [
 				'person' => [

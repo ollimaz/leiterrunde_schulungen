@@ -32,7 +32,7 @@ class TrainingStatusServiceTest extends TestCase {
 			public function getId(): int { return 1; }
 			public function getName(): string { return 'Erste Hilfe'; }
 			public function getRequired(): bool { return true; }
-			public function getCountsHours(): bool { return true; }
+			public function getMinHours(): string { return '8.00'; }
 			public function getValidityMonths(): int { return 24; }
 		};
 		$types = $this->createMock(TrainingTypeMapper::class);
@@ -45,20 +45,109 @@ class TrainingStatusServiceTest extends TestCase {
 		]);
 		$config = $this->createMock(ModuleConfigService::class);
 		$config->method('get')->willReturnCallback(static fn (string $key): string => [
-			'warn_days' => '60', 'hours_required' => '8', 'hours_window_months' => '36',
+			'warn_days' => '60', 'hours_window_months' => '36',
 		][$key]);
 		$service = new TrainingStatusService(new TrainingRulesService(), $types, $records,
-			$this->createMock(FzRecordMapper::class), $this->createMock(PersonMapper::class), $config);
+			$this->fzMapperOk(), $this->createMock(PersonMapper::class), $config);
 		$status = $service->personStatus($person, new \DateTimeImmutable('2026-06-01'));
 		$this->assertSame('ok', $status['overall']);
 		$this->assertCount(1, $status['types'][0]['records']);
 		$this->assertSame('2028-01-01', $status['types'][0]['records'][0]['expires']);
+		$this->assertCount(1, $status['hours']);
+		$this->assertSame('Erste Hilfe', $status['hours'][0]['name']);
+		$this->assertSame('ok', $status['hours'][0]['state']);
+		$this->assertSame(8.0, $status['hours'][0]['required']);
 		$this->assertSame([
 			'id' => 1, 'type_id' => 1, 'title' => 'First aid',
 			'attended_date' => '2026-01-01', 'hours' => 8.0,
 			'expires' => '2029-01-01', 'valid_until' => '2028-12-31',
-		], $status['hours']['records'][0]);
-		$this->assertSame('2028-12-31', $status['hours']['valid_until']);
+		], $status['hours'][0]['records'][0]);
+		$this->assertSame('2028-12-31', $status['hours'][0]['valid_until']);
+	}
+
+	public function testChildTypeCountsForParentAttendanceAndHours(): void {
+		$parent = new class extends TrainingType {
+			public function __construct() {}
+			public function getId(): int { return 1; }
+			public function getName(): string { return 'Erste Hilfe'; }
+			public function getRequired(): bool { return true; }
+			public function getMinHours(): string { return '8.00'; }
+			public function getValidityMonths(): int { return 24; }
+		};
+		$child = new class extends TrainingType {
+			public function __construct() {}
+			public function getId(): int { return 2; }
+			public function getName(): string { return 'Erweiterte Erste Hilfe'; }
+			public function getParentId(): ?int { return 1; }
+		};
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('findAll')->with(true)->willReturn([$parent, $child]);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('findApprovedForPerson')->with(7)->willReturn([
+			$this->record(5, '2026-01-01', '9.00', 2),
+		]);
+		$service = new TrainingStatusService(new TrainingRulesService(), $types, $records,
+			$this->fzMapperOk(), $this->createMock(PersonMapper::class),
+			$this->config());
+		$status = $service->personStatus($this->person(), new \DateTimeImmutable('2026-06-01'));
+		// Ein Nachweis der Kind-Art erfüllt Besuch und Mindeststunden der Eltern-Art.
+		$this->assertSame('ok', $status['types'][0]['state']);
+		$this->assertSame('ok', $status['hours'][0]['state']);
+		$this->assertSame(9.0, $status['hours'][0]['hours']);
+		$this->assertSame('ok', $status['overall']);
+	}
+
+	public function testUnrelatedTypeDoesNotFeedHourPool(): void {
+		$parent = new class extends TrainingType {
+			public function __construct() {}
+			public function getId(): int { return 1; }
+			public function getName(): string { return 'Erste Hilfe'; }
+			public function getRequired(): bool { return true; }
+			public function getMinHours(): string { return '8.00'; }
+			public function getValidityMonths(): int { return 24; }
+		};
+		$other = new class extends TrainingType {
+			public function __construct() {}
+			public function getId(): int { return 2; }
+		};
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('findAll')->with(true)->willReturn([$parent, $other]);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('findApprovedForPerson')->with(7)->willReturn([
+			$this->record(5, '2026-01-01', '9.00', 2),
+		]);
+		$service = new TrainingStatusService(new TrainingRulesService(), $types, $records,
+			$this->createMock(FzRecordMapper::class), $this->createMock(PersonMapper::class),
+			$this->config());
+		$status = $service->personStatus($this->person(), new \DateTimeImmutable('2026-06-01'));
+		// Ohne parent_id-Beziehung zählt der fremde Nachweis weder Besuch noch Stunden.
+		$this->assertSame('missing', $status['types'][0]['state']);
+		$this->assertSame('missing', $status['hours'][0]['state']);
+		$this->assertSame(0.0, $status['hours'][0]['hours']);
+	}
+
+	public function testParentCycleInDataDoesNotHang(): void {
+		$a = new class extends TrainingType {
+			public function __construct() {}
+			public function getId(): int { return 1; }
+			public function getParentId(): ?int { return 2; }
+			public function getMinHours(): string { return '8.00'; }
+		};
+		$b = new class extends TrainingType {
+			public function __construct() {}
+			public function getId(): int { return 2; }
+			public function getParentId(): ?int { return 1; }
+		};
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('findAll')->with(true)->willReturn([$a, $b]);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('findApprovedForPerson')->with(7)->willReturn([]);
+		$service = new TrainingStatusService(new TrainingRulesService(), $types, $records,
+			$this->createMock(FzRecordMapper::class), $this->createMock(PersonMapper::class),
+			$this->config());
+		$status = $service->personStatus($this->person(), new \DateTimeImmutable('2026-06-01'));
+		$this->assertCount(1, $status['hours']);
+		$this->assertSame('missing', $status['hours'][0]['state']);
 	}
 
 	public function testFzForViewerShowsOwnExpiryWithoutFzPermission(): void {
@@ -83,13 +172,28 @@ class TrainingStatusServiceTest extends TestCase {
 		};
 		$fzMapper = $this->createMock(FzRecordMapper::class);
 		$fzMapper->method('findLatestForPerson')->with(7)->willReturn($fz);
-		$config = $this->createMock(ModuleConfigService::class);
-		$config->method('get')->willReturnCallback(static fn (string $key): string => [
-			'warn_days' => '60', 'hours_required' => '8', 'hours_window_months' => '36',
-		][$key]);
 		return new TrainingStatusService(new TrainingRulesService(),
 			$this->createMock(TrainingTypeMapper::class), $this->createMock(TrainingRecordMapper::class),
-			$fzMapper, $this->createMock(PersonMapper::class), $config);
+			$fzMapper, $this->createMock(PersonMapper::class), $this->config());
+	}
+
+	private function fzMapperOk(): FzRecordMapper {
+		$fz = new class extends \OCA\LeiterrundeSchulungen\Db\FzRecord {
+			public function __construct() {}
+			public function getIssuedAt(): string { return '2026-01-01'; }
+			public function getValidMonths(): int { return 72; }
+		};
+		$fzMapper = $this->createMock(FzRecordMapper::class);
+		$fzMapper->method('findLatestForPerson')->willReturn($fz);
+		return $fzMapper;
+	}
+
+	private function config(): ModuleConfigService {
+		$config = $this->createMock(ModuleConfigService::class);
+		$config->method('get')->willReturnCallback(static fn (string $key): string => [
+			'warn_days' => '60', 'hours_window_months' => '36',
+		][$key]);
+		return $config;
 	}
 
 	private function person(): Person {
@@ -99,11 +203,11 @@ class TrainingStatusServiceTest extends TestCase {
 		};
 	}
 
-	private function record(int $id, string $date, string $hours): TrainingRecord {
-		return new class($id, $date, $hours) extends TrainingRecord {
-			public function __construct(private int $recordId, private string $date, private string $recordHours) {}
+	private function record(int $id, string $date, string $hours, int $typeId = 1): TrainingRecord {
+		return new class($id, $date, $hours, $typeId) extends TrainingRecord {
+			public function __construct(private int $recordId, private string $date, private string $recordHours, private int $recordTypeId) {}
 			public function getId(): int { return $this->recordId; }
-			public function getTypeId(): int { return 1; }
+			public function getTypeId(): int { return $this->recordTypeId; }
 			public function getTitle(): string { return 'First aid'; }
 			public function getAttendedDate(): string { return $this->date; }
 			public function getHours(): string { return $this->recordHours; }
