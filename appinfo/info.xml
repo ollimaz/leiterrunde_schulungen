@@ -23,7 +23,7 @@ Training and certificate management:
 • Per-person training status overview used across the suite
 
 Requires the Leiterrunde app for persons, roles and permissions.]]></description>
-	<version>0.0.8</version>
+	<version>0.0.9</version>
 	<licence>agpl</licence>
 	<author>Leiterrunde</author>
 	<namespace>LeiterrundeSchulungen</namespace>
@@ -32,7 +32,7 @@ Requires the Leiterrunde app for persons, roles and permissions.]]></description
 	<repository>https://github.com/ollimaz/leiterrunde_schulungen</repository>
 	<dependencies>
 		<nextcloud min-version="29" max-version="36"/>
-		<app min-version="0.0.6">leiterrunde</app>
+		<app min-version="0.0.11">leiterrunde</app>
 	</dependencies>
 	<background-jobs>
 		<job>OCA\LeiterrundeSchulungen\BackgroundJob\TrainingCheckJob</job>
