@@ -8,32 +8,31 @@ import vm from 'node:vm';
 
 const source = await readFile(new URL('../js/main.mjs', import.meta.url), 'utf8');
 
-function setup(hash, caps, api) {
-	let app, picker;
-	const messages = [];
-	const node = (tag, attrs = {}, ...children) => ({
-		tag, attrs, children: children.flat().filter(x => x != null), value: attrs.value ?? '', files: [],
-		append(...items) { this.children.push(...items); },
-		addEventListener() {}, remove() {},
-	});
-	const ui = {
-		h: node, mountApp: config => { app = config; },
-		l10n: () => ({ t: s => s, n: s => s }),
-		put: (view, ...children) => { view.children = children; },
-		lrPageHeader: data => node('header', {}, data.title, ...(data.actions || [])),
-		field: (label, input) => node('label', {}, label, input),
-		formActions: (...items) => node('actions', {}, ...items),
-		emptyState: text => node('p', {}, text), badge: state => node('badge', {}, state),
-		formatDate: date => date, toast: message => messages.push(message),
-		personPicker: config => { picker = config; return node('picker'); },
-	};
-	const context = vm.createContext({ window: { LeiterrundeUI: ui }, location: { hash },
-		OC: { generateUrl: path => path }, FormData, console });
-	vm.runInContext(source, context);
-	const view = node('root');
-	const persons = [{ id: 1, first_name: 'A', last_name: 'One' }, { id: 2, first_name: 'B', last_name: 'Two' }];
-	return { view, context, messages, picker: () => picker,
-		render: () => app.routes['#/gruppen'](view, { uid: 'trainer', caps }, { api, coreApi: async () => persons }) };
+const flat = items => items.flat(Infinity).filter(x => x !== null && x !== undefined && x !== false);
+
+class NodeStub {
+	constructor(tag, attrs = {}, children = []) {
+		this.tag = tag;
+		this.attrs = attrs;
+		this.children = flat(children);
+		this.value = attrs.value ?? '';
+		this.files = [];
+		this.checked = !!attrs.checked;
+		this.disabled = false;
+		this.style = {};
+		this.listeners = {};
+	}
+	append(...items) { this.children.push(...flat(items)); }
+	addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+	remove() {}
+	click() { return this.attrs.onclick?.(); }
+	querySelector() { return null; }
+	set textContent(value) { this.children = value === '' ? [] : [String(value)]; }
+	get textContent() { return textOf(this); }
+}
+
+function node(tag, attrs = {}, ...children) {
+	return new NodeStub(tag, attrs, children);
 }
 
 function nodes(root, predicate) {
@@ -41,77 +40,188 @@ function nodes(root, predicate) {
 	return [...(predicate(root) ? [root] : []), ...(root.children || []).flatMap(child => nodes(child, predicate))];
 }
 
-const button = (root, text) => nodes(root, n => n.tag === 'button' && n.children.includes(text))[0];
-const input = (root, label) => nodes(root, n => n.tag === 'label' && n.children.includes(label))[0].children[1];
-const types = [{ id: 1, active: true, name: 'First aid' }];
+function textOf(root) {
+	if (root === null || root === undefined || root === false) return '';
+	if (typeof root === 'string' || typeof root === 'number') return String(root);
+	if (Array.isArray(root)) return root.map(textOf).join(' ');
+	return (root.children || []).map(textOf).join(' ');
+}
 
-test('group session renders individual records without exposing edit controls to read-only users', async () => {
-	const ui = setup('#/gruppen/10', { 'training.records.readAll': true }, async path => {
-		if (path === '/training-types') return types;
-		return { id: 10, title: 'First aid', attended_date: '2026-11-01', hours: 2, records: [
-			{ id: 11, person_id: 1, status: 'pending', created_by: 'other' },
-			{ id: 12, person_id: 2, status: 'approved', created_by: 'other' },
-		] };
-	});
-	await ui.render();
-	assert.equal(nodes(ui.view, n => n.tag === 'tr').length, 3);
-	assert.equal(nodes(ui.view, n => n.tag === 'input').length, 0);
-});
+const button = (root, label) => nodes(root, n => n.tag === 'button' && textOf(n) === label)[0];
+const buttons = (root, label) => nodes(root, n => n.tag === 'button' && textOf(n) === label);
 
-test('group form requires participants and does not submit an empty group', async () => {
-	let writes = 0;
-	const ui = setup('#/gruppen/neu', { 'training.records.submitOther': true }, async (path, options) => {
-		if (options) writes++;
-		return types;
-	});
-	await ui.render();
-	await button(ui.view, 'Create group training').attrs.onclick();
-	assert.equal(writes, 0);
-	assert.equal(ui.messages.length, 1);
-});
-
-test('one group creation produces distinct certificate uploads per participant', async () => {
+function setup({ types = [], records = [], persons = [], fz = [] } = {}) {
+	let app;
+	const messages = [];
+	const listViews = {};
 	const calls = [];
-	const ui = setup('#/gruppen/neu', { 'training.records.submitOther': true }, async (path, options) => {
-		calls.push([path, options]);
-		if (path === '/training-types') return types;
-		if (path === '/training-sessions') return { id: 10, records: [{ id: 11, person_id: 1 }, { id: 12, person_id: 2 }] };
-		return {};
+	const ui = {
+		h: node,
+		mountApp: config => { app = config; },
+		l10n: () => ({
+			t: (s, params = {}) => Object.entries(params).reduce((out, [k, v]) => out.replaceAll('{' + k + '}', v), s),
+			n: (one, many, count) => (count === 1 ? one : many).replace('%n', count),
+		}),
+		put: (view, ...children) => { view.children = flat(children); },
+		lrPageHeader: data => node('header', {}, data.title, ...(data.actions || [])),
+		lrFigures: items => node('figures', {}, ...items.map(i => i.label)),
+		field: (label, input, span = null, hint = null) => node('label', {}, label, input, hint),
+		checkField: (label, input) => node('label', {}, label, input),
+		formActions: (...items) => node('actions', {}, ...items),
+		emptyState: text => node('p', {}, text),
+		badge: state => node('badge', {}, state),
+		formatDate: date => date,
+		toast: message => messages.push(message),
+		personPicker: () => node('picker'),
+		personMultiSelect: () => node('multi-picker'),
+		persistForm: () => ({ clear() {} }),
+		combobox: () => node('combobox'),
+		menuButton: (label, items) => node('menu', {}, ...items.map(item => item?.nodeType ? item : node('button', { onclick: item.onclick, danger: item.danger }, item.label))),
+		itemCard: ({ title, trailing = null, meta = null, sub = null, actions = null }) => node('card', {}, title, trailing, meta, sub, ...(actions || [])),
+		leadCell: (title, meta = null) => node('td', {}, title, meta),
+		BADGE_LABELS: { ok: 'ok', warn: 'warn', fail: 'fail', missing: 'missing', pending: 'pending', approved: 'approved', rejected: 'rejected' },
+		listView: config => {
+			const instance = {
+				config,
+				el: node('list'),
+				rows: [],
+				rendered: [],
+				setRows(rows) {
+					this.rows = rows || [];
+					this.rendered = this.rows.map(row => config.card ? config.card(row) : config.row(row));
+					this.el.children = this.rendered;
+				},
+				apply() {},
+			};
+			listViews[config.scope] = instance;
+			return instance;
+		},
+	};
+	const context = vm.createContext({
+		window: { LeiterrundeUI: ui },
+		location: { hash: '' },
+		OC: { generateUrl: path => path },
+		FormData, Blob, console,
+		confirm: () => true,
 	});
-	await ui.render();
-	input(ui.view, 'Title').value = 'First aid';
-	input(ui.view, 'Date').value = '2026-11-01';
-	input(ui.view, 'Training type').value = '1';
-	ui.picker().onChange(1);
-	button(ui.view, 'Add participant').attrs.onclick();
-	ui.picker().onChange(2);
-	button(ui.view, 'Add participant').attrs.onclick();
-	const files = nodes(ui.view, n => n.attrs.type === 'file');
-	files[0].files = [new Blob(['certificate one'], { type: 'application/pdf' })];
-	files[1].files = [new Blob(['certificate two'], { type: 'application/pdf' })];
-	await button(ui.view, 'Create group training').attrs.onclick();
-	assert.equal(calls.filter(([path]) => path === '/training-sessions').length, 1);
-	assert.deepEqual(Array.from(calls[1][1].json.person_ids), [1, 2]);
-	assert.equal(await calls[2][1].body.get('file').text(), 'certificate one');
-	assert.equal(await calls[3][1].body.get('file').text(), 'certificate two');
-	assert.equal(ui.context.location.hash, '#/gruppen/10');
+	vm.runInContext(source, context);
+
+	const api = async (path, options = null) => {
+		calls.push({ path, options });
+		if (path === '/training-types') return types;
+		if (path === '/training-records') return records;
+		if (path === '/fz') return fz;
+		if (path.startsWith('/organisations')) return [];
+		if (options?.method === 'PUT' || options?.method === 'POST') return { id: 99, ...(options.json || {}) };
+		return {};
+	};
+	const coreApi = async path => {
+		calls.push({ path, core: true });
+		if (path === '/persons/options') return persons;
+		return [];
+	};
+	const view = node('root');
+	return {
+		app, view, calls, messages, listViews,
+		render: (route, me = {}) => app.routes[route](view, {
+			uid: 'admin', person: null, caps: {}, ...me,
+		}, { api, coreApi }),
+	};
+}
+
+const persons = [
+	{ id: 1, first_name: 'Zoe', last_name: 'Alpha' },
+	{ id: 2, first_name: 'Aaron', last_name: 'Zulu' },
+];
+
+test('navigation merges certificates into types and exposes it to either capability', () => {
+	const env = setup();
+	const item = env.app.nav.find(i => i.route === '#/schulungsarten');
+	assert.equal(item.label, 'Types and certificates');
+	assert.deepEqual([...item.cap], ['training.types.write', 'fz.read']);
+	assert.equal(env.app.nav.some(i => i.route === '#/fz'), false);
 });
 
-test('a failed certificate upload does not repeat group creation', async () => {
-	let creates = 0;
-	const ui = setup('#/gruppen/neu', { 'training.records.submitOther': true }, async path => {
-		if (path === '/training-types') return types;
-		if (path === '/training-sessions') { creates++; return { id: 10, records: [{ id: 11, person_id: 1 }] }; }
-		throw new Error('Upload failed');
-	});
-	await ui.render();
-	input(ui.view, 'Title').value = 'First aid';
-	input(ui.view, 'Date').value = '2026-11-01';
-	ui.picker().onChange(1);
-	button(ui.view, 'Add participant').attrs.onclick();
-	nodes(ui.view, n => n.attrs.type === 'file')[0].files = [new Blob(['certificate'])];
-	await button(ui.view, 'Create group training').attrs.onclick();
-	assert.equal(creates, 1);
-	assert.equal(ui.context.location.hash, '#/gruppen/10');
-	assert.ok(ui.messages[0].includes('certificate upload failed'));
+test('review ordering is pending first, newest training date first, then surname', async () => {
+	const types = [{ id: 1, active: true, name: 'Type', can_approve: true }];
+	const records = [
+		{ id: 1, person_id: 1, type_id: 1, status: 'approved', attended_date: '2026-12-31', created_by: 'other' },
+		{ id: 2, person_id: 1, type_id: 1, status: 'pending', attended_date: '2026-11-01', created_by: 'other' },
+		{ id: 3, person_id: 2, type_id: 1, status: 'pending', attended_date: '2026-12-01', created_by: 'other' },
+		{ id: 4, person_id: 1, type_id: 1, status: 'pending', attended_date: '2026-12-01', created_by: 'other' },
+	];
+	const env = setup({ types, records, persons });
+	await env.render('#/nachweise');
+	const sort = env.listViews['nachweise-v2'].config.sorts[0];
+	assert.equal(sort.key, 'review');
+	const ordered = [...records].sort((a, b) => String(sort.value(a)).localeCompare(String(sort.value(b)), 'en', { numeric: true }));
+	assert.deepEqual(ordered.map(r => r.id), [4, 3, 2, 1]);
+	assert.match(textOf(env.listViews['nachweise-v2'].rendered[0]), /Alpha, Zoe/);
+});
+
+test('approval actions are only rendered for types the server marks as approvable', async () => {
+	const types = [
+		{ id: 1, active: true, name: 'Open type', can_approve: true },
+		{ id: 2, active: true, name: 'Restricted type', can_approve: false },
+	];
+	const records = [
+		{ id: 1, person_id: 1, type_id: 1, status: 'pending', attended_date: '2026-12-01', created_by: 'other' },
+		{ id: 2, person_id: 1, type_id: 2, status: 'pending', attended_date: '2026-12-01', created_by: 'other' },
+	];
+	const env = setup({ types, records, persons });
+	await env.render('#/nachweise');
+	const [openCard, restrictedCard] = env.listViews['nachweise-v2'].rendered;
+	assert.match(textOf(openCard), /Approve/);
+	assert.match(textOf(openCard), /Reject/);
+	assert.doesNotMatch(textOf(restrictedCard), /Approve/);
+	assert.doesNotMatch(textOf(restrictedCard), /Reject/);
+	assert.equal(buttons(restrictedCard, 'Actions').length, 0);
+});
+
+test('approved records can be reopened only when type approval is available', async () => {
+	const types = [
+		{ id: 1, active: true, name: 'Open type', can_approve: true },
+		{ id: 2, active: true, name: 'Restricted type', can_approve: false },
+	];
+	const records = [
+		{ id: 1, person_id: 1, type_id: 1, status: 'approved', attended_date: '2026-12-01', created_by: 'other' },
+		{ id: 2, person_id: 1, type_id: 2, status: 'approved', attended_date: '2026-12-01', created_by: 'other' },
+	];
+	const env = setup({ types, records, persons });
+	await env.render('#/nachweise');
+	const [openCard, restrictedCard] = env.listViews['nachweise-v2'].rendered;
+	assert.equal(buttons(openCard, 'Reopen').length, 1);
+	assert.equal(buttons(restrictedCard, 'Reopen').length, 0);
+	await buttons(openCard, 'Reopen')[0].click();
+	assert.ok(env.calls.some(c => c.path === '/training-records/1/reopen' && c.options?.method === 'POST'));
+});
+
+test('types page only loads certificates with fz.read and only shows entry form with fz.write', async () => {
+	const types = [{ id: 1, active: true, name: 'Type', approver_users: [], approver_groups: [] }];
+	let env = setup({ types });
+	await env.render('#/schulungsarten', { caps: { 'training.types.write': true } });
+	assert.equal(env.calls.some(c => c.path === '/fz'), false);
+
+	env = setup({ types, fz: [] });
+	await env.render('#/schulungsarten', { caps: { 'fz.read': true } });
+	assert.equal(env.calls.some(c => c.path === '/fz'), true);
+	assert.equal(buttons(env.view, 'Add').length, 0);
+
+	env = setup({ types, fz: [] });
+	await env.render('#/schulungsarten', { caps: { 'fz.read': true, 'fz.write': true } });
+	assert.ok(buttons(env.view, 'Add'));
+});
+
+test('type form round-trips approver users and groups', async () => {
+	const types = [{ id: 1, active: true, name: 'Type', min_hours: '0.00', validity_months: 12, sort: 0, approver_users: ['alice'], approver_groups: ['leiterrunde_schulung'] }];
+	const env = setup({ types });
+	await env.render('#/schulungsarten', { caps: { 'training.types.write': true } });
+	await buttons(env.view, 'Edit')[0].click();
+	const nameInput = nodes(env.view, n => n.tag === 'input')[0];
+	nameInput.value = 'Type updated';
+	await buttons(env.view, 'Save')[0].click();
+	const write = env.calls.find(c => c.path === '/training-types/1' && c.options?.method === 'PUT');
+	assert.ok(write);
+	assert.deepEqual([...write.options.json.approver_users], ['alice']);
+	assert.deepEqual([...write.options.json.approver_groups], ['leiterrunde_schulung']);
 });

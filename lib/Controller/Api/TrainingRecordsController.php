@@ -15,6 +15,7 @@ use OCA\LeiterrundeSchulungen\Db\TrainingRecord;
 use OCA\LeiterrundeSchulungen\Db\TrainingRecordMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingOrganisationMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
+use OCA\LeiterrundeSchulungen\Service\TrainingApprovalService;
 use OCA\Leiterrunde\Exception\ApiException;
 use OCA\Leiterrunde\Service\AuditService;
 use OCA\Leiterrunde\Service\DocumentStorageService;
@@ -43,6 +44,7 @@ class TrainingRecordsController extends ApiController {
 		private SettingsService $settings,
 		private \OCA\Leiterrunde\Db\PersonMapper $personMapper,
 		private \OCA\LeiterrundeSchulungen\Service\TrainingSessionService $sessions,
+		private TrainingApprovalService $approval,
 		private TrainingOrganisationMapper $orgMapper,
 	) {
 		parent::__construct(Application::APP_ID, $request, $logger);
@@ -164,8 +166,8 @@ class TrainingRecordsController extends ApiController {
 	#[NoAdminRequired]
 	public function approve(int $id, ?string $decision_note = null): JSONResponse {
 		return $this->wrap(function () use ($id, $decision_note) {
-			$this->perm->require('training.records.approve');
 			$r = $this->mapper->find($id);
+			$this->assertCanDecide($r);
 			$before = $r->jsonSerialize();
 			$r->setStatus('approved');
 			$r->setDecidedBy($this->perm->requireLoggedIn()->getUID());
@@ -180,13 +182,32 @@ class TrainingRecordsController extends ApiController {
 	#[NoAdminRequired]
 	public function reject(int $id, ?string $decision_note = null): JSONResponse {
 		return $this->wrap(function () use ($id, $decision_note) {
-			$this->perm->require('training.records.approve');
 			$r = $this->mapper->find($id);
+			$this->assertCanDecide($r);
 			$before = $r->jsonSerialize();
 			$r->setStatus('rejected');
 			$r->setDecidedBy($this->perm->requireLoggedIn()->getUID());
 			$r->setDecidedAt(time());
 			$r->setDecisionNote($decision_note);
+			$r = $this->mapper->update($r);
+			$this->audit->diff('training_record', $r->getId(), $before, $r->jsonSerialize());
+			return $r->jsonSerialize();
+		});
+	}
+
+	#[NoAdminRequired]
+	public function reopen(int $id): JSONResponse {
+		return $this->wrap(function () use ($id) {
+			$r = $this->mapper->find($id);
+			$this->assertCanDecide($r);
+			if (!in_array($r->getStatus(), ['approved', 'rejected'], true)) {
+				throw new ApiException('Only approved or rejected records can be reopened', 409);
+			}
+			$before = $r->jsonSerialize();
+			$r->setStatus('pending');
+			$r->setDecidedBy(null);
+			$r->setDecidedAt(null);
+			$r->setDecisionNote(null);
 			$r = $this->mapper->update($r);
 			$this->audit->diff('training_record', $r->getId(), $before, $r->jsonSerialize());
 			return $r->jsonSerialize();
@@ -209,7 +230,10 @@ class TrainingRecordsController extends ApiController {
 			\OCA\LeiterrundeSchulungen\Service\TrainingSessionService::assertRecordFields($r, $type_id, $attended_date, $hours, $title);
 			$before = $r->jsonSerialize();
 			if ($type_id !== null) {
-				$this->typeMapper->find($type_id);
+				$targetType = $this->typeMapper->find($type_id);
+				if ($type_id !== $r->getTypeId() && !$this->isOwnPendingRecord($r) && !$this->ownsSessionRecord($r)) {
+					$this->approval->requireForType($targetType);
+				}
 				$r->setTypeId($type_id);
 			}
 			if ($attended_date !== null) {
@@ -322,7 +346,21 @@ class TrainingRecordsController extends ApiController {
 		if ($r->getStatus() === 'pending' && $this->ownsSessionRecord($r)) {
 			return;
 		}
-		$this->perm->assertRecordMutation($r->getPersonId(), $r->getCreatedBy(), $r->getStatus(), 'training.records.approve');
+		if ($this->isOwnPendingRecord($r)) {
+			return;
+		}
+		$this->assertCanDecide($r);
+	}
+
+	private function isOwnPendingRecord(TrainingRecord $r): bool {
+		$own = $this->perm->currentPerson();
+		return $own !== null && $own->getId() === $r->getPersonId()
+			&& $r->getCreatedBy() === $this->perm->requireLoggedIn()->getUID()
+			&& $r->getStatus() === 'pending';
+	}
+
+	private function assertCanDecide(TrainingRecord $r): void {
+		$this->approval->requireForType($this->typeMapper->find($r->getTypeId()));
 	}
 
 	private function ownsSessionRecord(TrainingRecord $r): bool {

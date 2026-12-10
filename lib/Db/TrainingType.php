@@ -30,6 +30,10 @@ use OCP\AppFramework\Db\Entity;
  * @method void setSort(int $v)
  * @method bool getActive()
  * @method void setActive(bool $v)
+ * @method ?string getApproverUsers()
+ * @method void setApproverUsers(?string $v)
+ * @method ?string getApproverGroups()
+ * @method void setApproverGroups(?string $v)
  */
 class TrainingType extends BaseEntity {
 	protected string $name = '';
@@ -40,6 +44,8 @@ class TrainingType extends BaseEntity {
 	protected bool $requiredForEvent = false;
 	protected int $sort = 0;
 	protected bool $active = true;
+	protected ?string $approverUsers = null;
+	protected ?string $approverGroups = null;
 
 	public function __construct() {
 		$this->addType('validityMonths', 'integer');
@@ -48,5 +54,34 @@ class TrainingType extends BaseEntity {
 		$this->addType('requiredForEvent', 'boolean');
 		$this->addType('sort', 'integer');
 		$this->addType('active', 'boolean');
+	}
+
+	/** @return string[] */
+	public function approverUsers(): array {
+		return self::decodeIdList($this->approverUsers);
+	}
+
+	/** @return string[] */
+	public function approverGroups(): array {
+		return self::decodeIdList($this->approverGroups);
+	}
+
+	/** @return string[] */
+	private static function decodeIdList(?string $json): array {
+		if ($json === null || $json === '') {
+			return [];
+		}
+		$decoded = json_decode($json, true);
+		if (!is_array($decoded) || !array_is_list($decoded) || count(array_filter($decoded, 'is_string')) !== count($decoded)) {
+			return ["\0invalid-approver-list"];
+		}
+		return $decoded;
+	}
+
+	public function jsonSerialize(): array {
+		$out = parent::jsonSerialize();
+		$out['approver_users'] = $this->approverUsers();
+		$out['approver_groups'] = $this->approverGroups();
+		return $out;
 	}
 }

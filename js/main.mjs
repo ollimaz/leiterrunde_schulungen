@@ -47,6 +47,36 @@ function orgInput(api, value = null) {
 	return { el, get: () => orgId, ready: () => pending || Promise.resolve() };
 }
 
+/* Multi-select for type approver users/groups. The server validates the ids again on save. */
+function approverMultiInput(api, kind, initial = []) {
+	const selected = new Map((initial || []).map(id => [id, { id, label: id }]));
+	const chips = h('div', { class: 'lr-actions', style: 'flex-wrap:wrap; margin-top:6px' });
+	const renderChips = () => {
+		chips.textContent = '';
+		for (const it of selected.values()) {
+			chips.append(h('span', { class: 'lr-combo-chip', style: 'position:static' },
+				kind === 'users' ? h('img', { class: 'lr-combo-avatar', src: OC.generateUrl('/avatar/' + encodeURIComponent(it.id) + '/32') }) : null,
+				h('span', {}, it.label),
+				h('button', { type: 'button', class: 'lr-combo-x', 'aria-label': _t('Remove'), onclick: () => { selected.delete(it.id); renderChips(); } }, '×')));
+		}
+		chips.style.display = selected.size ? '' : 'none';
+	};
+	const picker = combobox({
+		placeholder: kind === 'users' ? _t('Search approver users …') : _t('Search approver groups …'),
+		keepOpen: true,
+		isSelected: it => selected.has(it.id),
+		onChange: it => { if (it && !selected.has(it.id)) { selected.set(it.id, it); renderChips(); } },
+		search: async (q, signal) => {
+			const res = await api('/training-types/approver-options?search=' + encodeURIComponent(q), { signal });
+			return kind === 'users'
+				? res.users.map(u => ({ id: u.id, label: u.label || u.id, avatarUid: u.id }))
+				: res.groups.map(g => ({ id: g.id, label: g.label || g.id }));
+		},
+	});
+	renderChips();
+	return { el: h('div', {}, picker, chips), get: () => [...selected.keys()] };
+}
+
 /* Date input with a "Today" shortcut button. */
 function dateInput(attrs = {}) {
 	const input = h('input', { type: 'date', ...attrs });
@@ -63,8 +93,7 @@ const NAV = [
 	{ route: '#/uebersicht', label: _t('Overview'), cap: 'training.check', icon: 'dashboard' },
 	{ route: '#/mein', label: _t('My training status'), cap: null, icon: 'account' },
 	{ route: '#/nachweise', label: _t('Training records'), cap: null, icon: 'clipboard' },
-	{ route: '#/fz', label: _t('Certificates of conduct'), cap: 'fz.read', icon: 'shield-check' },
-	{ route: '#/schulungsarten', label: _t('Training types'), cap: 'training.types.write', section: _t('Administration'), icon: 'list' },
+	{ route: '#/schulungsarten', label: _t('Types and certificates'), cap: ['training.types.write', 'fz.read'], section: _t('Administration'), icon: 'list' },
 	{ route: '#/organisationen', label: _t('Organisations'), cap: 'training.types.write', section: _t('Administration'), icon: 'list' },
 ];
 
@@ -168,25 +197,30 @@ async function viewNachweise(v, ME, { api, coreApi }) {
 	const records = await api('/training-records');
 	const persons = await coreApi('/persons/options').catch(() => []);
 	const name = id => { const p = persons.find(x => x.id === id); return p ? p.last_name + ', ' + p.first_name : '#' + id; };
-	const canApprove = ME.caps['training.records.approve'];
+	const canApprove = r => !!(TYPES.find(t => t.id === r.type_id) || {}).can_approve;
 	const isOwn = r => ME.person && r.person_id === ME.person.id && r.created_by === ME.uid;
-	const canMutate = r => canApprove || (r.status === 'pending' && (isOwn(r)
+	const canMutate = r => canApprove(r) || (r.status === 'pending' && (isOwn(r)
 		|| (r.session_id && r.created_by === ME.uid && ME.caps['training.records.submitOther'])));
 	const lv = listView({
-		scope: 'nachweise',
+		scope: 'nachweise-v2',
 		search: { placeholder: _t('Search records …'), text: r => [name(r.person_id), r.title, (TYPES.find(t => t.id === r.type_id) || {}).name].filter(Boolean).join(' ') },
 		filters: [
 			{ key: 'status', label: _t('Status'), options: [{ value: '', label: _t('All') }, ...['pending', 'approved', 'rejected'].map(s => ({ value: s, label: BADGE_LABELS[s] || s }))],
 				apply: (r, val) => r.status === val },
 		],
 		sorts: [
-			{ key: 'date', label: _t('Date'), value: r => r.attended_date || '', dirs: [-1, 1] },
+			{ key: 'review', label: _t('Review order'), value: r => (r.status === 'pending' ? '0' : '1') + '|' + String(99999999 - parseInt((r.attended_date || '00000000').replaceAll('-', ''), 10)).padStart(8, '0') + '|' + name(r.person_id) },
+			{ key: 'date', label: _t('Date'), value: r => r.attended_date || '', dirs: [-1, 1], labelDesc: _t('Oldest first') },
 			{ key: 'person', label: _t('Person'), value: r => name(r.person_id) },
 		],
 		card: (r) => {
 			const up = canMutate(r) ? quickUpload(r, api, () => viewNachweise(v, ME, { api, coreApi })) : null;
 			const menuItems = [
-				up && canApprove ? { label: up.label, onclick: () => up.input.click() } : null,
+				up && canApprove(r) ? { label: up.label, onclick: () => up.input.click() } : null,
+				canApprove(r) && (r.status === 'approved' || r.status === 'rejected') ? { label: _t('Reopen'), onclick: async () => {
+					try { await api('/training-records/' + r.id + '/reopen', { method: 'POST', json: {} }); toast(_t('Record reopened'), false); viewNachweise(v, ME, { api, coreApi }); }
+					catch (e) { toast(e.message); }
+				} } : null,
 				up ? { label: _t('Edit'), onclick: () => recordForm(v, ME, { api, coreApi }, r) } : null,
 				up ? { label: _t('Delete'), danger: true, onclick: async () => {
 					if (!confirm(_t('Delete this record?'))) return;
@@ -197,9 +231,9 @@ async function viewNachweise(v, ME, { api, coreApi }) {
 			const actions = [
 				up ? up.input : null,
 				r.file_id ? h('a', { class: 'lr-btn quiet', href: OC.generateUrl('/apps/' + APP + '/api/training-records/' + r.id + '/file'), target: '_blank' }, r.file_name || _t('File')) : null,
-				canApprove && r.status === 'pending' ? h('button', { class: 'lr-btn secondary', onclick: async () => { try { await api('/training-records/' + r.id + '/approve', { method: 'POST', json: {} }); toast(_t('Approved'), false); viewNachweise(v, ME, { api, coreApi }); } catch (e) { toast(e.message); } } }, _t('Approve')) : null,
-				canApprove && r.status === 'pending' ? h('button', { class: 'lr-btn secondary', onclick: async () => { try { await api('/training-records/' + r.id + '/reject', { method: 'POST', json: {} }); toast(_t('Rejected'), false); viewNachweise(v, ME, { api, coreApi }); } catch (e) { toast(e.message); } } }, _t('Reject')) : null,
-				up && !canApprove ? up.btn : null,
+				canApprove(r) && r.status === 'pending' ? h('button', { class: 'lr-btn secondary', onclick: async () => { try { await api('/training-records/' + r.id + '/approve', { method: 'POST', json: {} }); toast(_t('Approved'), false); viewNachweise(v, ME, { api, coreApi }); } catch (e) { toast(e.message); } } }, _t('Approve')) : null,
+				canApprove(r) && r.status === 'pending' ? h('button', { class: 'lr-btn secondary', onclick: async () => { try { await api('/training-records/' + r.id + '/reject', { method: 'POST', json: {} }); toast(_t('Rejected'), false); viewNachweise(v, ME, { api, coreApi }); } catch (e) { toast(e.message); } } }, _t('Reject')) : null,
+				up && !canApprove(r) ? up.btn : null,
 				menuItems.length ? menuButton(_t('Actions'), menuItems) : null,
 			].filter(Boolean);
 			return itemCard({
@@ -261,7 +295,8 @@ function recordForm(v, ME, { api, coreApi }, r) {
 				h('button', { class: 'lr-btn secondary', onclick: () => viewNachweise(v, ME, { api, coreApi }) }, _t('Cancel')))));
 }
 
-async function viewTypen(v, ME, { api }) {
+async function viewTypen(v, ME, ctx) {
+	const { api, coreApi } = ctx;
 	await loadTypes(api);
 	const canWrite = ME.caps['training.types.write'];
 	const typeForm = (t) => {
@@ -274,19 +309,22 @@ async function viewTypen(v, ME, { api }) {
 		const rq = mkCheck(t ? t.required : false),
 			re = mkCheck(t ? t.required_for_event : false), ac = mkCheck(t ? t.active : true);
 		const sort = h('input', { type: 'number', value: t ? t.sort : 0 });
+		const approverUsers = approverMultiInput(api, 'users', t ? t.approver_users : []);
+		const approverGroups = approverMultiInput(api, 'groups', t ? t.approver_groups : []);
 		v.textContent = '';
 		const save = h('button', { class: 'lr-btn', onclick: async () => {
 			if (!name.value.trim()) { toast(_t('Please enter a name')); return; }
 			const body = { name: name.value, validity_months: +validity.value, sort: +sort.value,
 				min_hours: +minHours.value || 0, parent_id: parent.value === '' ? null : +parent.value,
-				required: rq.checked, required_for_event: re.checked, active: ac.checked };
+				required: rq.checked, required_for_event: re.checked, active: ac.checked,
+				approver_users: approverUsers.get(), approver_groups: approverGroups.get() };
 			try {
 				if (t) await api('/training-types/' + t.id, { method: 'PUT', json: body });
 				else await api('/training-types', { method: 'POST', json: body });
-				toast(_t('Saved'), false); viewTypen(v, ME, { api });
+				toast(_t('Saved'), false); viewTypen(v, ME, ctx);
 			} catch (e) { toast(e.message); }
 		} }, _t('Save'));
-		const cancel = h('button', { class: 'lr-btn secondary', onclick: () => viewTypen(v, ME, { api }) }, _t('Cancel'));
+		const cancel = h('button', { class: 'lr-btn secondary', onclick: () => viewTypen(v, ME, ctx) }, _t('Cancel'));
 		put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: t ? _t('Edit type') : _t('New training type') }),
 			h('div', { class: 'lr-form lr-formgrid' },
 				field(_t('Name'), name, 6),
@@ -294,6 +332,8 @@ async function viewTypen(v, ME, { api }) {
 				field(_t('Sort order'), sort, 3),
 				field(_t('Minimum hours'), minHours, 3, _t('Required counted hours per account period, 0 = none')),
 				field(_t('Counts also as'), parent, 3, _t('Records also count for the selected type')),
+				field(_t('Approver users'), approverUsers.el, 6, _t('If users or groups are set, only they can approve this type; the general approval permission is still required')),
+				field(_t('Approver groups'), approverGroups.el, 6),
 				h('div', { class: 'lr-f col-12' },
 					checkField(_t('Required for everyone'), rq),
 					checkField(_t('Required for events'), re), checkField(_t('Active'), ac)),
@@ -313,6 +353,7 @@ async function viewTypen(v, ME, { api }) {
 				t.parent_id ? _t('counts as {name}', { name: (TYPES.find(x => x.id === t.parent_id) || {}).name || '#' + t.parent_id }) : null,
 				t.required ? _t('Required') : null,
 				t.required_for_event ? _t('Event-required') : null,
+				(t.approver_users?.length || t.approver_groups?.length) ? _t('Restricted approvers') : null,
 			].filter(Boolean).join(' · ')),
 			h('td', {}, t.validity_months === 0 ? _t('unlimited') : _n('%n month', '%n months', t.validity_months)),
 			h('td', {}, badge(t.active ? 'aktiv' : 'inaktiv')),
@@ -320,14 +361,20 @@ async function viewTypen(v, ME, { api }) {
 				{ label: _t('Edit'), onclick: () => typeForm(t) },
 				{ label: _t('Delete'), danger: true, onclick: async () => {
 					if (!confirm(_t('Delete type "{name}"?', { name: t.name }))) return;
-					try { await api('/training-types/' + t.id, { method: 'DELETE' }); toast(_t('Deleted'), false); viewTypen(v, ME, { api }); }
+					try { await api('/training-types/' + t.id, { method: 'DELETE' }); toast(_t('Deleted'), false); viewTypen(v, ME, ctx); }
 					catch (e) { toast(e.message); }
 				} },
 			]) : null)),
 	});
 	lv.setRows(TYPES);
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Training types'),
+	const refresh = () => viewTypen(v, ME, ctx);
+	const fz = ME.caps['fz.read'] ? await fzNodes(v, ME, ctx, refresh) : [];
+	const sectionTitle = text => h('div', { class: 'lr-section' }, h('div', { class: 'lr-section-title' }, text));
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Types and certificates'),
 			actions: canWrite ? [h('button', { class: 'lr-btn secondary', onclick: () => typeForm(null) }, _t('New type'))] : [] }),
+		fz.length ? sectionTitle(_t('Certificates of conduct')) : null,
+		...fz,
+		fz.length ? sectionTitle(_t('Training types')) : null,
 		lv.el);
 }
 
@@ -378,7 +425,7 @@ function orgForm(v, ME, { api }, o) {
 				h('button', { class: 'lr-btn secondary', onclick: () => viewOrganisationen(v, ME, { api }) }, _t('Cancel')))));
 }
 
-async function viewFz(v, ME, { api, coreApi }) {
+async function fzNodes(v, ME, { api, coreApi }, refresh) {
 	const rows = await api('/fz');
 	const persons = await coreApi('/persons/options').catch(() => []);
 	const name = id => { const p = persons.find(x => x.id === id); return p ? p.last_name + ', ' + p.first_name : '#' + id; };
@@ -390,7 +437,7 @@ async function viewFz(v, ME, { api, coreApi }) {
 	const add = h('button', { class: 'lr-btn', onclick: async () => {
 		if (!pid) { toast(_t('Please select a person')); return; }
 		if (!issued.input.value) { toast(_t('Please enter the issue date')); return; }
-		try { await api('/fz', { method: 'POST', json: { person_id: +pid, issued_at: issued.input.value, valid_months: +valid.value } }); toast(_t('Saved'), false); viewFz(v, ME, { api, coreApi }); }
+		try { await api('/fz', { method: 'POST', json: { person_id: +pid, issued_at: issued.input.value, valid_months: +valid.value } }); toast(_t('Saved'), false); refresh(); }
 		catch (e) { toast(e.message); }
 	} }, _t('Add'));
 	const lv = listView({
@@ -405,23 +452,30 @@ async function viewFz(v, ME, { api, coreApi }) {
 			leadCell(name(r.person_id), r.notes), h('td', {}, formatDate(r.issued_at)),
 			h('td', {}, _n('%n month', '%n months', r.valid_months)),
 			canWrite ? h('td', { class: 'lr-actions' }, menuButton(_t('Actions'), [
-				{ label: _t('Edit'), onclick: () => fzForm(v, ME, { api, coreApi }, r) },
+				{ label: _t('Edit'), onclick: () => fzForm(v, ME, { api, coreApi }, r, refresh) },
 				{ label: _t('Delete'), danger: true, onclick: async () => {
 					if (!confirm(_t('Delete certificate for {name}?', { name: name(r.person_id) }))) return;
-					try { await api('/fz/' + r.id, { method: 'DELETE' }); toast(_t('Deleted'), false); viewFz(v, ME, { api, coreApi }); }
+					try { await api('/fz/' + r.id, { method: 'DELETE' }); toast(_t('Deleted'), false); refresh(); }
 					catch (e) { toast(e.message); }
 				} },
 			])) : null),
 	});
 	lv.setRows(rows);
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Certificates of conduct') }),
+	return [
 		canWrite ? h('div', { class: 'lr-form lr-formgrid' },
 			field(_t('Person'), pidEl, 6), field(_t('Issued on'), issued.el, 3), field(_t('Validity'), valid, 3),
 			formActions(add)) : null,
-		lv.el);
+		lv.el,
+	];
 }
 
-function fzForm(v, ME, { api, coreApi }, r) {
+async function viewFz(v, ME, ctx) {
+	const refresh = () => viewFz(v, ME, ctx);
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Certificates of conduct') }),
+		...(await fzNodes(v, ME, ctx, refresh)));
+}
+
+function fzForm(v, ME, { api, coreApi }, r, refresh) {
 	const issued = dateInput({ max: new Date().toISOString().slice(0, 10), value: r.issued_at });
 	const valid = h('select', {}, ...[36, 60].map(n => h('option', { value: n, selected: r.valid_months === n }, _n('%n month', '%n months', n))));
 	const notes = h('input', { value: r.notes || '' });
@@ -431,10 +485,10 @@ function fzForm(v, ME, { api, coreApi }, r) {
 			formActions(
 				h('button', { class: 'lr-btn', onclick: async () => {
 					if (!issued.input.value) { toast(_t('Please enter the issue date')); return; }
-					try { await api('/fz/' + r.id, { method: 'PUT', json: { issued_at: issued.input.value, valid_months: +valid.value, notes: notes.value || null } }); toast(_t('Saved'), false); viewFz(v, ME, { api, coreApi }); }
+					try { await api('/fz/' + r.id, { method: 'PUT', json: { issued_at: issued.input.value, valid_months: +valid.value, notes: notes.value || null } }); toast(_t('Saved'), false); refresh(); }
 					catch (e) { toast(e.message); }
 				} }, _t('Save')),
-				h('button', { class: 'lr-btn secondary', onclick: () => viewFz(v, ME, { api, coreApi }) }, _t('Cancel')))));
+				h('button', { class: 'lr-btn secondary', onclick: refresh }, _t('Cancel')))));
 }
 
 async function viewMein(v, ME, { api }) {

@@ -11,15 +11,20 @@ namespace OCA\LeiterrundeSchulungen\Controller\Api;
 
 use OCA\Leiterrunde\AppInfo\Application;
 use OCA\Leiterrunde\Controller\Api\ApiController;
+use OCA\LeiterrundeSchulungen\Db\TrainingRecordMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingType;
 use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
 use OCA\Leiterrunde\Exception\ApiException;
+use OCA\Leiterrunde\Service\AuditService;
 use OCA\Leiterrunde\Service\PermissionService;
+use OCA\LeiterrundeSchulungen\Service\TrainingApprovalService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\JSONResponse;
+use OCP\IGroupManager;
 use OCP\IRequest;
+use OCP\IUserManager;
 use Psr\Log\LoggerInterface;
 
 class TrainingTypesController extends ApiController {
@@ -28,6 +33,11 @@ class TrainingTypesController extends ApiController {
 		LoggerInterface $logger,
 		private PermissionService $perm,
 		private TrainingTypeMapper $mapper,
+		private TrainingRecordMapper $recordMapper,
+		private TrainingApprovalService $approval,
+		private IUserManager $userManager,
+		private IGroupManager $groupManager,
+		private AuditService $audit,
 	) {
 		parent::__construct(Application::APP_ID, $request, $logger);
 	}
@@ -37,7 +47,35 @@ class TrainingTypesController extends ApiController {
 	public function index(): JSONResponse {
 		return $this->wrap(function () {
 			$this->perm->require('app.access');
-			return array_map(static fn ($t) => $t->jsonSerialize(), $this->mapper->findAll());
+			$canManage = $this->perm->has('training.types.write');
+			return array_map(function ($t) use ($canManage) {
+				$data = $t->jsonSerialize() + ['can_approve' => $this->approval->canApproveType($t)];
+				if (!$canManage) {
+					unset($data['approver_users'], $data['approver_groups']);
+				}
+				return $data;
+			}, $this->mapper->findAll());
+		});
+	}
+
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function approverOptions(?string $search = null): JSONResponse {
+		return $this->wrap(function () use ($search) {
+			$this->perm->require('training.types.write');
+			$q = trim((string)$search);
+			if ($q === '') {
+				return ['users' => [], 'groups' => []];
+			}
+			$users = [];
+			foreach ($this->userManager->searchDisplayName($q, 10) as $user) {
+				$users[] = ['id' => $user->getUID(), 'label' => $user->getDisplayName()];
+			}
+			$groups = [];
+			foreach ($this->groupManager->search($q, 10) as $group) {
+				$groups[] = ['id' => $group->getGID(), 'label' => $group->getDisplayName()];
+			}
+			return ['users' => $users, 'groups' => $groups];
 		});
 	}
 
@@ -51,8 +89,10 @@ class TrainingTypesController extends ApiController {
 		bool $required_for_event = false,
 		int $sort = 0,
 		bool $active = true,
+		?array $approver_users = null,
+		?array $approver_groups = null,
 	): JSONResponse {
-		return $this->wrap(function () use ($name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active) {
+		return $this->wrap(function () use ($name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active, $approver_users, $approver_groups) {
 			$this->perm->require('training.types.write');
 			if (trim($name) === '' || $validity_months < 0 || !is_finite($min_hours) || $min_hours < 0 || $min_hours > 9999.99) {
 				throw new ApiException('Name required, validity >= 0, min_hours between 0 and 9999.99', 422);
@@ -69,7 +109,12 @@ class TrainingTypesController extends ApiController {
 			$t->setRequiredForEvent($required_for_event);
 			$t->setSort($sort);
 			$t->setActive($active);
-			return new JSONResponse($this->mapper->insert($t)->jsonSerialize(), Http::STATUS_CREATED);
+			[$usersJson, $groupsJson] = $this->approval->normalizeApprovers($approver_users, $approver_groups);
+			$t->setApproverUsers($usersJson);
+			$t->setApproverGroups($groupsJson);
+			$t = $this->mapper->insert($t);
+			$this->audit->diff('training_type', $t->getId(), null, ['_action' => 'created'] + $t->jsonSerialize());
+			return new JSONResponse($t->jsonSerialize(), Http::STATUS_CREATED);
 		});
 	}
 
@@ -84,10 +129,13 @@ class TrainingTypesController extends ApiController {
 		?bool $required_for_event = null,
 		?int $sort = null,
 		?bool $active = null,
+		?array $approver_users = null,
+		?array $approver_groups = null,
 	): JSONResponse {
-		return $this->wrap(function () use ($id, $name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active) {
+		return $this->wrap(function () use ($id, $name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active, $approver_users, $approver_groups) {
 			$this->perm->require('training.types.write');
 			$t = $this->mapper->find($id);
+			$before = $t->jsonSerialize();
 			if ($name !== null) {
 				$t->setName(trim($name));
 			}
@@ -117,10 +165,18 @@ class TrainingTypesController extends ApiController {
 			if ($active !== null) {
 				$t->setActive($active);
 			}
+			if (array_key_exists('approver_users', $this->request->getParams())) {
+				$t->setApproverUsers(json_encode($this->approval->normalizeUsers($approver_users ?? []), JSON_THROW_ON_ERROR));
+			}
+			if (array_key_exists('approver_groups', $this->request->getParams())) {
+				$t->setApproverGroups(json_encode($this->approval->normalizeGroups($approver_groups ?? []), JSON_THROW_ON_ERROR));
+			}
 			if ($t->getName() === '' || $t->getValidityMonths() < 0) {
 				throw new ApiException('Invalid data', 422);
 			}
-			return $this->mapper->update($t)->jsonSerialize();
+			$t = $this->mapper->update($t);
+			$this->audit->diff('training_type', $t->getId(), $before, $t->jsonSerialize());
+			return $t->jsonSerialize();
 		});
 	}
 
@@ -140,7 +196,12 @@ class TrainingTypesController extends ApiController {
 	public function destroy(int $id): JSONResponse {
 		return $this->wrap(function () use ($id) {
 			$this->perm->require('training.types.write');
-			$this->mapper->delete($this->mapper->find($id));
+			$t = $this->mapper->find($id);
+			if ($this->recordMapper->hasRecordsForType($id)) {
+				throw new ApiException('Type is used by records; deactivate it instead', 409);
+			}
+			$this->mapper->delete($t);
+			$this->audit->diff('training_type', $id, $t->jsonSerialize(), ['_action' => 'deleted']);
 			return ['ok' => true];
 		});
 	}

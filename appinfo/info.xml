@@ -14,7 +14,7 @@
 
 Training and certificate management:
 
-• Training types with validity periods, hour credits and required flags
+• Training types with validity periods, hour credits, required flags and type-specific approver restrictions
 • Training records per person with certificate file upload and approve/reject workflow
 • Group training sessions that create records for all attendees
 • Organisations (organizing body) with typo-tolerant suggestions and an admin list
@@ -23,7 +23,7 @@ Training and certificate management:
 • Per-person training status overview used across the suite
 
 Requires the Leiterrunde app for persons, roles and permissions.]]></description>
-	<version>0.0.9</version>
+	<version>0.0.10</version>
 	<licence>agpl</licence>
 	<author>Leiterrunde</author>
 	<namespace>LeiterrundeSchulungen</namespace>

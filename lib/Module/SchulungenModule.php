@@ -14,6 +14,7 @@ use OCA\Leiterrunde\Module\DocumentType;
 use OCA\Leiterrunde\Module\IModule;
 use OCA\Leiterrunde\Module\ITrainingCheckProvider;
 use OCA\Leiterrunde\Module\OverviewTile;
+use OCA\LeiterrundeSchulungen\Service\TrainingApprovalService;
 use OCA\LeiterrundeSchulungen\Service\TrainingStatusService;
 use OCP\IUser;
 use OCP\IL10N;
@@ -22,6 +23,8 @@ class SchulungenModule implements IModule, ITrainingCheckProvider {
 	public function __construct(private TrainingStatusService $status,
 		private \OCA\Leiterrunde\Service\PermissionService $perm,
 		private \OCA\LeiterrundeSchulungen\Db\TrainingRecordMapper $recordMapper,
+		private \OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper $typeMapper,
+		private TrainingApprovalService $approval,
 		private IL10N $l10n) {
 	}
 
@@ -79,7 +82,14 @@ class SchulungenModule implements IModule, ITrainingCheckProvider {
 		}
 		if ($this->perm->has('training.records.approve', $uid)) {
 			try {
-				$recs = $this->recordMapper->findFiltered(null, null, 'pending');
+				$types = [];
+				foreach ($this->typeMapper->findAll() as $type) {
+					$types[$type->getId()] = $type;
+				}
+				$recs = array_values(array_filter(
+					$this->recordMapper->findFiltered(null, null, 'pending'),
+					fn ($r) => isset($types[$r->getTypeId()]) && $this->approval->canApproveType($types[$r->getTypeId()], $uid)
+				));
 				$items = array_slice(array_map(static fn ($r) => ['label' => 'Person #' . $r->getPersonId() . ' (' . $r->getAttendedDate() . ')'], $recs), 0, 5);
 				$tiles[] = new OverviewTile('training.pending', $this->l10n->t('Records to review'), count($items) > 0 ? 'warn' : 'ok', count($recs), $items, '/apps/leiterrunde_schulungen/#/nachweise');
 			} catch (\Throwable) {

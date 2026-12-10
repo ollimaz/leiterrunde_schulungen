@@ -49,6 +49,14 @@ class TrainingRecordMapper extends QBMapper {
 		return $this->insert($record);
 	}
 
+	public function hasRecordsForType(int $typeId): bool {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')->from($this->getTableName())
+			->where($qb->expr()->eq('type_id', $qb->createNamedParameter($typeId, IQueryBuilder::PARAM_INT)))
+			->setMaxResults(1);
+		return $this->findEntities($qb) !== [];
+	}
+
 	/** @return TrainingRecord[] */
 	public function findFiltered(?int $personId = null, ?int $typeId = null, ?string $status = null, int $limit = 500): array {
 		$qb = $this->db->getQueryBuilder();
