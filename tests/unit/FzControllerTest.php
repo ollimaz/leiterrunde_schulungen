@@ -95,6 +95,7 @@ class FzControllerTest extends TestCase {
 		$after = $this->config(['required' => false]);
 		$fzConfig = $this->createMock(FzConfigService::class);
 		$fzConfig->expects($this->once())->method('requireWrite');
+		$fzConfig->method('canWrite')->willReturn(true);
 		$fzConfig->method('get')->willReturn($before);
 		$fzConfig->expects($this->once())->method('update')->with([
 			'approver_users' => ['fz-admin'],

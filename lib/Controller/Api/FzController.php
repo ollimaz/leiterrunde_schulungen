@@ -102,7 +102,7 @@ class FzController extends ApiController {
 				'required_for_event' => $params['required_for_event'] ?? null,
 			]);
 			$this->audit->diff('fz_config', 1, $before, $after);
-			return $after + ['can_write' => true];
+			return $after + ['can_write' => $this->fzConfig->canWrite()];
 		});
 	}
 
