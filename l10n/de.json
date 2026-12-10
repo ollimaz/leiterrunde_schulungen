@@ -172,7 +172,6 @@
     "Type is used by records; deactivate it instead": "Die Art wird von Nachweisen verwendet; deaktiviere sie stattdessen",
     "min_hours must be between 0 and 9999.99": "min_hours muss zwischen 0 und 9999.99 liegen",
     "Name required, validity >= 0, min_hours between 0 and 9999.99": "Name required, validity >= 0, min_hours between 0 and 9999.99",
-    "Types and certificates": "Arten & FZ",
     "Approver users": "Genehmigende Personen",
     "Approver groups": "Genehmigende Gruppen",
     "If users or groups are set, only they can approve this type; the general approval permission is still required": "Wenn Personen oder Gruppen gesetzt sind, können nur sie diese Art genehmigen; die allgemeine Genehmigungsberechtigung bleibt erforderlich",
@@ -187,7 +186,14 @@
     "Too many approver groups": "Zu viele genehmigende Gruppen",
     "Invalid approver user": "Ungültige genehmigende Person",
     "Invalid approver group": "Ungültige genehmigende Gruppe",
-    "No permission for this training type": "Keine Berechtigung für diese Schulungsart"
+    "No permission for this training type": "Keine Berechtigung für diese Schulungsart",
+    "Certificate of conduct configuration": "Führungszeugnis-Konfiguration",
+    "Default validity": "Standard-Gültigkeit",
+    "If users or groups are set, only they can add, edit, or delete certificates; the general certificate write permission is still required": "Wenn Personen oder Gruppen gesetzt sind, können nur sie Führungszeugnisse hinzufügen, bearbeiten oder löschen; die allgemeine FZ-Schreibberechtigung bleibt erforderlich",
+    "Invalid FZ approver configuration": "Ungültige FZ-Genehmigungskonfiguration",
+    "Invalid FZ requiredness configuration": "Ungültige FZ-Pflichtkonfiguration",
+    "No permission for certificates of conduct": "Keine Berechtigung für Führungszeugnisse",
+    "You do not have permission to manage certificates of conduct.": "Du hast keine Berechtigung, Führungszeugnisse zu verwalten."
   },
   "pluralForm": "nplurals=2; plural=(n != 1);"
 }

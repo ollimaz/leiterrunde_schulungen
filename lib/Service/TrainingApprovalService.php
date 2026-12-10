@@ -31,11 +31,18 @@ class TrainingApprovalService {
 	 * approval to someone who does not hold training.records.approve.
 	 */
 	public function canApproveType(TrainingType $type, ?string $uid = null): bool {
-		if (!$this->perm->has('training.records.approve', $uid)) {
+		return $this->canApproveRestriction($type->approverUsers(), $type->approverGroups(), 'training.records.approve', $uid);
+	}
+
+	/**
+	 * Restrictions narrow the given capability; they never grant it by themselves.
+	 * @param string[] $users
+	 * @param string[] $groups
+	 */
+	public function canApproveRestriction(array $users, array $groups, string $capability, ?string $uid = null): bool {
+		if (!$this->perm->has($capability, $uid)) {
 			return false;
 		}
-		$users = $type->approverUsers();
-		$groups = $type->approverGroups();
 		if ($users === [] && $groups === []) {
 			return true;
 		}

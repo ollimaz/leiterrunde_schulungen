@@ -13,10 +13,17 @@ use OCA\LeiterrundeSchulungen\AppInfo\Application;
 use OCP\IAppConfig;
 
 class ModuleConfigService {
+	private const GENERAL_KEYS = ['warn_days', 'hours_window_months', 'scope_statuses'];
+
 	private const DEFAULTS = [
 		'warn_days' => '60',
 		'hours_window_months' => '36',
 		'scope_statuses' => 'aktiv,nwl',
+		'fz_approver_users' => '[]',
+		'fz_approver_groups' => '[]',
+		'fz_default_valid_months' => '36',
+		'fz_required' => '1',
+		'fz_required_for_event' => '1',
 	];
 
 	public function __construct(private IAppConfig $appConfig) {
@@ -32,7 +39,7 @@ class ModuleConfigService {
 
 	public function all(): array {
 		$out = [];
-		foreach (self::DEFAULTS as $k => $d) {
+		foreach (self::GENERAL_KEYS as $k) {
 			$out[$k] = $this->get($k);
 		}
 		return $out;

@@ -50,7 +50,10 @@ function textOf(root) {
 const button = (root, label) => nodes(root, n => n.tag === 'button' && textOf(n) === label)[0];
 const buttons = (root, label) => nodes(root, n => n.tag === 'button' && textOf(n) === label);
 
-function setup({ types = [], records = [], persons = [], fz = [] } = {}) {
+function setup({ types = [], records = [], persons = [], fz = [], fzConfig = null } = {}) {
+	if (fzConfig === null) {
+		fzConfig = { can_write: true, default_valid_months: 36, required: true, required_for_event: true, approver_users: [], approver_groups: [] };
+	}
 	let app;
 	const messages = [];
 	const listViews = {};
@@ -111,6 +114,7 @@ function setup({ types = [], records = [], persons = [], fz = [] } = {}) {
 		if (path === '/training-types') return types;
 		if (path === '/training-records') return records;
 		if (path === '/fz') return fz;
+		if (path === '/fz/config' && (!options || !options.method)) return fzConfig;
 		if (path.startsWith('/organisations')) return [];
 		if (options?.method === 'PUT' || options?.method === 'POST') return { id: 99, ...(options.json || {}) };
 		return {};
@@ -134,12 +138,14 @@ const persons = [
 	{ id: 2, first_name: 'Aaron', last_name: 'Zulu' },
 ];
 
-test('navigation merges certificates into types and exposes it to either capability', () => {
+test('navigation separates certificates and types while type configuration is available to either admin capability', () => {
 	const env = setup();
-	const item = env.app.nav.find(i => i.route === '#/schulungsarten');
-	assert.equal(item.label, 'Types and certificates');
-	assert.deepEqual([...item.cap], ['training.types.write', 'fz.read']);
-	assert.equal(env.app.nav.some(i => i.route === '#/fz'), false);
+	const typesItem = env.app.nav.find(i => i.route === '#/schulungsarten');
+	const fzItem = env.app.nav.find(i => i.route === '#/fz');
+	assert.equal(typesItem.label, 'Training types');
+	assert.deepEqual([...typesItem.cap], ['training.types.write', 'fz.write']);
+	assert.equal(fzItem.label, 'Certificates of conduct');
+	assert.equal(fzItem.cap, 'fz.read');
 });
 
 test('review ordering is pending first, newest training date first, then surname', async () => {
@@ -196,20 +202,54 @@ test('approved records can be reopened only when type approval is available', as
 	assert.ok(env.calls.some(c => c.path === '/training-records/1/reopen' && c.options?.method === 'POST'));
 });
 
-test('types page only loads certificates with fz.read and only shows entry form with fz.write', async () => {
+test('types page keeps certificate records separate but loads FZ configuration for certificate writers', async () => {
 	const types = [{ id: 1, active: true, name: 'Type', approver_users: [], approver_groups: [] }];
 	let env = setup({ types });
 	await env.render('#/schulungsarten', { caps: { 'training.types.write': true } });
 	assert.equal(env.calls.some(c => c.path === '/fz'), false);
+	assert.equal(env.calls.some(c => c.path === '/fz/config'), false);
+	assert.doesNotMatch(textOf(env.view), /Certificate of conduct configuration/);
 
-	env = setup({ types, fz: [] });
-	await env.render('#/schulungsarten', { caps: { 'fz.read': true } });
-	assert.equal(env.calls.some(c => c.path === '/fz'), true);
+	env = setup({ types });
+	await env.render('#/schulungsarten', { caps: { 'fz.write': true } });
+	assert.equal(env.calls.some(c => c.path === '/fz'), false);
+	assert.equal(env.calls.some(c => c.path === '/fz/config'), true);
+	assert.match(textOf(env.view), /Certificate of conduct configuration/);
+	assert.ok(buttons(env.view, 'Save').length);
+});
+
+test('FZ configuration form submits approvers, default validity, and requiredness', async () => {
+	const types = [{ id: 1, active: true, name: 'Type', approver_users: [], approver_groups: [] }];
+	const env = setup({
+		types,
+		fzConfig: { can_write: true, default_valid_months: 60, required: true, required_for_event: false, approver_users: ['alice'], approver_groups: ['fz-admins'] },
+	});
+	await env.render('#/schulungsarten', { caps: { 'fz.write': true } });
+	const selects = nodes(env.view, n => n.tag === 'select');
+	selects[0].value = '60';
+	const boxes = nodes(env.view, n => n.tag === 'input' && n.attrs.type === 'checkbox');
+	boxes[0].checked = false;
+	boxes[1].checked = true;
+	await buttons(env.view, 'Save')[0].click();
+	const write = env.calls.find(c => c.path === '/fz/config' && c.options?.method === 'PUT');
+	assert.ok(write);
+	assert.equal(JSON.stringify(write.options.json), JSON.stringify({
+		approver_users: ['alice'],
+		approver_groups: ['fz-admins'],
+		default_valid_months: 60,
+		required: false,
+		required_for_event: true,
+	}));
+});
+
+test('certificates page uses effective write permission from the server configuration', async () => {
+	let env = setup({ fzConfig: { can_write: false, default_valid_months: 36, required: true, required_for_event: true, approver_users: [], approver_groups: [] } });
+	await env.render('#/fz', { caps: { 'fz.read': true, 'fz.write': true } });
 	assert.equal(buttons(env.view, 'Add').length, 0);
 
-	env = setup({ types, fz: [] });
-	await env.render('#/schulungsarten', { caps: { 'fz.read': true, 'fz.write': true } });
-	assert.ok(buttons(env.view, 'Add'));
+	env = setup({ fzConfig: { can_write: true, default_valid_months: 60, required: true, required_for_event: true, approver_users: [], approver_groups: [] } });
+	await env.render('#/fz', { caps: { 'fz.read': true, 'fz.write': true } });
+	assert.equal(buttons(env.view, 'Add').length, 1);
 });
 
 test('type form round-trips approver users and groups', async () => {

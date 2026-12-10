@@ -46,6 +46,7 @@ class TrainingStatusServiceTest extends TestCase {
 		$config = $this->createMock(ModuleConfigService::class);
 		$config->method('get')->willReturnCallback(static fn (string $key): string => [
 			'warn_days' => '60', 'hours_window_months' => '36',
+			'fz_required' => '1', 'fz_required_for_event' => '1',
 		][$key]);
 		$service = new TrainingStatusService(new TrainingRulesService(), $types, $records,
 			$this->fzMapperOk(), $this->createMock(PersonMapper::class), $config);
@@ -154,14 +155,54 @@ class TrainingStatusServiceTest extends TestCase {
 		$service = $this->serviceWithFz();
 		$person = $this->person();
 		$at = new \DateTimeImmutable('2026-06-01');
-		$this->assertSame(['state' => 'ok', 'issued' => '2026-01-01', 'expires' => '2032-01-01'],
+		$this->assertSame(['state' => 'ok', 'issued' => '2026-01-01', 'expires' => '2032-01-01', 'required' => true],
 			$service->fzForViewer($person, $at, true, false, false));
-		$this->assertSame(['state' => 'ok', 'issued' => '2026-01-01', 'expires' => '2032-01-01'],
+		$this->assertSame(['state' => 'ok', 'issued' => '2026-01-01', 'expires' => '2032-01-01', 'required' => true],
 			$service->fzForViewer($person, $at, false, true, false));
-		$this->assertSame(['state' => 'ok', 'expires' => '2032-01-01'],
+		$this->assertSame(['state' => 'ok', 'expires' => '2032-01-01', 'required' => true],
 			$service->fzForViewer($person, $at, false, false, true));
-		$this->assertSame(['state' => 'ok'],
+		$this->assertSame(['state' => 'ok', 'required' => true],
 			$service->fzForViewer($person, $at, false, false, false));
+	}
+
+	public function testOptionalFzDoesNotAffectOverallPersonStatus(): void {
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('findAll')->with(true)->willReturn([]);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('findApprovedForPerson')->with(7)->willReturn([]);
+		$fz = $this->createMock(FzRecordMapper::class);
+		$fz->method('findLatestForPerson')->willReturn(null);
+		$config = $this->createMock(ModuleConfigService::class);
+		$config->method('get')->willReturnCallback(static fn (string $key): string => [
+			'warn_days' => '60', 'hours_window_months' => '36',
+			'fz_required' => '0', 'fz_required_for_event' => '1',
+		][$key]);
+		$service = new TrainingStatusService(new TrainingRulesService(), $types, $records,
+			$fz, $this->createMock(PersonMapper::class), $config);
+		$status = $service->personStatus($this->person(), new \DateTimeImmutable('2026-06-01'));
+		$this->assertSame('missing', $status['fz']['state']);
+		$this->assertFalse($status['fz']['required']);
+		$this->assertSame('ok', $status['overall']);
+	}
+
+	public function testFzNotRequiredForEventsDoesNotAffectBetreuerOverall(): void {
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('findAll')->with(true)->willReturn([]);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('findApprovedForPerson')->with(7)->willReturn([]);
+		$fz = $this->createMock(FzRecordMapper::class);
+		$fz->method('findLatestForPerson')->willReturn(null);
+		$config = $this->createMock(ModuleConfigService::class);
+		$config->method('get')->willReturnCallback(static fn (string $key): string => [
+			'warn_days' => '60', 'hours_window_months' => '36',
+			'fz_required' => '1', 'fz_required_for_event' => '0',
+		][$key]);
+		$service = new TrainingStatusService(new TrainingRulesService(), $types, $records,
+			$fz, $this->createMock(PersonMapper::class), $config);
+		$check = $service->betreuerCheck($this->person(), new \DateTimeImmutable('2026-06-01'), false);
+		$this->assertSame('missing', $check['fz']['state']);
+		$this->assertFalse($check['fz']['required_for_event']);
+		$this->assertSame('ok', $check['overall']);
 	}
 
 	private function serviceWithFz(): TrainingStatusService {
@@ -192,6 +233,7 @@ class TrainingStatusServiceTest extends TestCase {
 		$config = $this->createMock(ModuleConfigService::class);
 		$config->method('get')->willReturnCallback(static fn (string $key): string => [
 			'warn_days' => '60', 'hours_window_months' => '36',
+			'fz_required' => '1', 'fz_required_for_event' => '1',
 		][$key]);
 		return $config;
 	}

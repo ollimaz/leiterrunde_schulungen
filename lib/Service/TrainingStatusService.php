@@ -82,7 +82,9 @@ class TrainingStatusService {
 			$states[] = $check['state'];
 		}
 		$fz = $this->fzStatus($person, $at);
-		$states[] = $fz['state'];
+		if ($this->fzRequired()) {
+			$states[] = $fz['state'];
+		}
 		return [
 			'types' => $types,
 			'hours' => $hours,
@@ -172,7 +174,20 @@ class TrainingStatusService {
 			$latest?->getIssuedAt(),
 			$latest?->getValidMonths() ?? 36,
 			$at, $warnDays
-		);
+		) + ['required' => $this->fzRequired()];
+	}
+
+	private function fzRequired(): bool {
+		return $this->boolSetting(FzConfigService::REQUIRED_KEY);
+	}
+
+	private function fzRequiredForEvent(): bool {
+		return $this->boolSetting(FzConfigService::REQUIRED_FOR_EVENT_KEY);
+	}
+
+	private function boolSetting(string $key): bool {
+		$value = strtolower(trim($this->settings->get($key)));
+		return !in_array($value, ['0', 'false', 'no', 'off'], true);
 	}
 
 	/**
@@ -186,9 +201,9 @@ class TrainingStatusService {
 			return $fz;
 		}
 		if ($fzExpiryRead) {
-			return ['state' => $fz['state'], 'expires' => $fz['expires']];
+			return ['state' => $fz['state'], 'expires' => $fz['expires'], 'required' => $fz['required']];
 		}
-		return ['state' => $fz['state']];
+		return ['state' => $fz['state'], 'required' => $fz['required']];
 	}
 
 	public function betreuerCheckById(int $personId, \DateTimeImmutable $at, bool $fzDetails): array {
@@ -234,8 +249,10 @@ class TrainingStatusService {
 			$states[] = $res['state'];
 		}
 		$fz = $this->fzStatus($person, $at);
-		$states[] = $fz['state'];
-		$fzOut = ['state' => $fz['state']];
+		if ($this->fzRequiredForEvent()) {
+			$states[] = $fz['state'];
+		}
+		$fzOut = ['state' => $fz['state'], 'required_for_event' => $this->fzRequiredForEvent()];
 		if ($fzDetails) {
 			$fzOut['issued'] = $fz['issued'];
 			$fzOut['expires'] = $fz['expires'];
@@ -259,7 +276,7 @@ class TrainingStatusService {
 		$out = [];
 		foreach ($persons as $p) {
 			$status = $this->personStatus($p, $at);
-			$fzOut = ['state' => $status['fz']['state']];
+			$fzOut = ['state' => $status['fz']['state'], 'required' => $status['fz']['required'] ?? true];
 			if ($fzExpiry) {
 				$fzOut['expires'] = $status['fz']['expires'];
 			}

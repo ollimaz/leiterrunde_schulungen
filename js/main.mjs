@@ -47,8 +47,8 @@ function orgInput(api, value = null) {
 	return { el, get: () => orgId, ready: () => pending || Promise.resolve() };
 }
 
-/* Multi-select for type approver users/groups. The server validates the ids again on save. */
-function approverMultiInput(api, kind, initial = []) {
+/* Multi-select for approver users/groups. The server validates the ids again on save. */
+function approverMultiInput(api, kind, initial = [], optionsPath = '/training-types/approver-options') {
 	const selected = new Map((initial || []).map(id => [id, { id, label: id }]));
 	const chips = h('div', { class: 'lr-actions', style: 'flex-wrap:wrap; margin-top:6px' });
 	const renderChips = () => {
@@ -67,7 +67,7 @@ function approverMultiInput(api, kind, initial = []) {
 		isSelected: it => selected.has(it.id),
 		onChange: it => { if (it && !selected.has(it.id)) { selected.set(it.id, it); renderChips(); } },
 		search: async (q, signal) => {
-			const res = await api('/training-types/approver-options?search=' + encodeURIComponent(q), { signal });
+			const res = await api(optionsPath + '?search=' + encodeURIComponent(q), { signal });
 			return kind === 'users'
 				? res.users.map(u => ({ id: u.id, label: u.label || u.id, avatarUid: u.id }))
 				: res.groups.map(g => ({ id: g.id, label: g.label || g.id }));
@@ -93,7 +93,8 @@ const NAV = [
 	{ route: '#/uebersicht', label: _t('Overview'), cap: 'training.check', icon: 'dashboard' },
 	{ route: '#/mein', label: _t('My training status'), cap: null, icon: 'account' },
 	{ route: '#/nachweise', label: _t('Training records'), cap: null, icon: 'clipboard' },
-	{ route: '#/schulungsarten', label: _t('Types and certificates'), cap: ['training.types.write', 'fz.read'], section: _t('Administration'), icon: 'list' },
+	{ route: '#/fz', label: _t('Certificates of conduct'), cap: 'fz.read', section: _t('Administration'), icon: 'clipboard' },
+	{ route: '#/schulungsarten', label: _t('Training types'), cap: ['training.types.write', 'fz.write'], section: _t('Administration'), icon: 'list' },
 	{ route: '#/organisationen', label: _t('Organisations'), cap: 'training.types.write', section: _t('Administration'), icon: 'list' },
 ];
 
@@ -169,8 +170,8 @@ async function viewUebersicht(v, ME, ctx) {
 			href: OC.generateUrl('/apps/leiterrunde/') + '#/adressen/' + r.person.id,
 			trailing: badge(r.overall),
 			meta: _t('{ok} of {n} checks valid', {
-				ok: [...r.types, ...(r.hours || []), r.fz].filter(c => c && c.state === 'ok').length,
-				n: r.types.length + (r.hours || []).length + (r.fz ? 1 : 0),
+				ok: [...r.types, ...(r.hours || []), ...(r.fz?.required === false ? [] : [r.fz])].filter(c => c && c.state === 'ok').length,
+				n: r.types.length + (r.hours || []).length + (r.fz && r.fz.required !== false ? 1 : 0),
 			}),
 			sub: h('div', { class: 'lr-checklist' },
 				...r.types.map((t, i) => checkStateLine(typeNames[i], t)),
@@ -368,14 +369,48 @@ async function viewTypen(v, ME, ctx) {
 	});
 	lv.setRows(TYPES);
 	const refresh = () => viewTypen(v, ME, ctx);
-	const fz = ME.caps['fz.read'] ? await fzNodes(v, ME, ctx, refresh) : [];
-	const sectionTitle = text => h('div', { class: 'lr-section' }, h('div', { class: 'lr-section-title' }, text));
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Types and certificates'),
+	const fzConfig = ME.caps['fz.write'] ? await fzConfigNode(api, refresh) : null;
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Training types'),
 			actions: canWrite ? [h('button', { class: 'lr-btn secondary', onclick: () => typeForm(null) }, _t('New type'))] : [] }),
-		fz.length ? sectionTitle(_t('Certificates of conduct')) : null,
-		...fz,
-		fz.length ? sectionTitle(_t('Training types')) : null,
+		fzConfig,
 		lv.el);
+}
+
+async function fzConfigNode(api, refresh) {
+	let cfg;
+	try { cfg = await api('/fz/config'); } catch { return null; }
+	if (!cfg.can_write) {
+		return h('div', {},
+			h('div', { class: 'lr-section' }, h('div', { class: 'lr-section-title' }, _t('Certificate of conduct configuration'))),
+			h('p', { class: 'lr-muted' }, _t('You do not have permission to manage certificates of conduct.')));
+	}
+	const approverUsers = approverMultiInput(api, 'users', cfg.approver_users || [], '/fz/approver-options');
+	const approverGroups = approverMultiInput(api, 'groups', cfg.approver_groups || [], '/fz/approver-options');
+	const valid = h('select', {}, ...[36, 60].map(n => h('option', { value: n, selected: cfg.default_valid_months === n }, _n('%n month', '%n months', n))));
+	const mkCheck = x => { const c = h('input', { type: 'checkbox' }); c.checked = !!x; return c; };
+	const required = mkCheck(cfg.required), requiredForEvent = mkCheck(cfg.required_for_event);
+	const save = h('button', { class: 'lr-btn', onclick: async () => {
+		try {
+			await api('/fz/config', { method: 'PUT', json: {
+				approver_users: approverUsers.get(),
+				approver_groups: approverGroups.get(),
+				default_valid_months: +valid.value,
+				required: required.checked,
+				required_for_event: requiredForEvent.checked,
+			} });
+			toast(_t('Saved'), false); refresh();
+		} catch (e) { toast(e.message); }
+	} }, _t('Save'));
+	return h('div', {},
+		h('div', { class: 'lr-section' }, h('div', { class: 'lr-section-title' }, _t('Certificate of conduct configuration'))),
+		h('div', { class: 'lr-form lr-formgrid' },
+			field(_t('Approver users'), approverUsers.el, 6, _t('If users or groups are set, only they can add, edit, or delete certificates; the general certificate write permission is still required')),
+			field(_t('Approver groups'), approverGroups.el, 6),
+			field(_t('Default validity'), valid, 3),
+			h('div', { class: 'lr-f col-12' },
+				checkField(_t('Required for everyone'), required),
+				checkField(_t('Required for events'), requiredForEvent)),
+			formActions(save)));
 }
 
 async function viewOrganisationen(v, ME, { api }) {
@@ -427,13 +462,14 @@ function orgForm(v, ME, { api }, o) {
 
 async function fzNodes(v, ME, { api, coreApi }, refresh) {
 	const rows = await api('/fz');
+	const cfg = await api('/fz/config').catch(() => ({ can_write: ME.caps['fz.write'], default_valid_months: 36 }));
 	const persons = await coreApi('/persons/options').catch(() => []);
 	const name = id => { const p = persons.find(x => x.id === id); return p ? p.last_name + ', ' + p.first_name : '#' + id; };
-	const canWrite = ME.caps['fz.write'];
+	const canWrite = !!cfg.can_write;
 	let pid = null;
 	const pidEl = window.LeiterrundeUI.personPicker({ persons, value: pid, onChange: (id) => { pid = id; } });
 	const issued = dateInput({ max: new Date().toISOString().slice(0, 10) });
-	const valid = h('select', {}, ...[36, 60].map(n => h('option', { value: n }, _n('%n month', '%n months', n))));
+	const valid = h('select', {}, ...[36, 60].map(n => h('option', { value: n, selected: (cfg.default_valid_months || 36) === n }, _n('%n month', '%n months', n))));
 	const add = h('button', { class: 'lr-btn', onclick: async () => {
 		if (!pid) { toast(_t('Please select a person')); return; }
 		if (!issued.input.value) { toast(_t('Please enter the issue date')); return; }

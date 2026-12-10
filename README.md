@@ -11,7 +11,7 @@ leader team.
 
 - **Training types** — configurable training types with validity rules, seeded on install; optional per-type approver users/groups restrict who may decide records of that type (the general approval permission is still required)
 - **Training records** — per-person records with file attachments (stored via the core document storage), approval/rejection workflow, reopening of decided records for another review, and status overview
-- **Certificates of conduct (FZ)** — issue and expiry tracking in the combined types/certificates administration view, locked to the `fz` role (`fz.read`/`fz.write` are not editable and invisible even to Nextcloud admins). The editable `fz.expiry.read` capability (default roles: `fz`, `vorstand`, `schulung`) exposes only the status and expiry date
+- **Certificates of conduct (FZ)** — issue and expiry tracking in a separate certificates view, locked to the `fz` role (`fz.read`/`fz.write` are not editable and invisible even to Nextcloud admins). FZ configuration is available in the training-types administration view: optional approver users/groups restrict who may add, edit, or delete certificates (the general `fz.write` permission is still required), plus the default validity and whether FZ is required generally or for events. The editable `fz.expiry.read` capability (default roles: `fz`, `vorstand`, `schulung`) exposes only the status and expiry date
 - **Supervisor check** — `betreuerCheck` shows at a glance whether a person may supervise
 - **Rules** — configurable validity/expiry rules in the admin settings
 - **Reminders** — `TrainingCheckJob` background job notifies about expiring trainings and certificates
@@ -38,9 +38,9 @@ app (session + `requesttoken`, or HTTP Basic + `OCS-APIRequest: true`).
 
 | Verb | Paths |
 |---|---|
-| GET | `/training-types`, `/training-types/approver-options`, `/training/status`, `/training/check`, `/persons/{id}/training-status`, `/training-records`, `/training-records/{id}`, `/training-records/{id}/file`, `/fz`, `/settings` |
+| GET | `/training-types`, `/training-types/approver-options`, `/training/status`, `/training/check`, `/persons/{id}/training-status`, `/training-records`, `/training-records/{id}`, `/training-records/{id}/file`, `/fz`, `/fz/config`, `/fz/approver-options`, `/settings` |
 | POST | `/training-types`, `/training-records`, `/training-records/{id}/approve`, `/training-records/{id}/reject`, `/training-records/{id}/reopen`, `/fz` |
-| PUT | `/training-types/{id}`, `/fz/{id}`, `/settings` |
+| PUT | `/training-types/{id}`, `/fz/{id}`, `/fz/config`, `/settings` |
 | DELETE | `/training-types/{id}`, `/training-records/{id}`, `/fz/{id}` |
 
 ## Localization

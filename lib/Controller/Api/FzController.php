@@ -13,14 +13,18 @@ use OCA\Leiterrunde\AppInfo\Application;
 use OCA\Leiterrunde\Controller\Api\ApiController;
 use OCA\LeiterrundeSchulungen\Db\FzRecord;
 use OCA\LeiterrundeSchulungen\Db\FzRecordMapper;
+use OCA\LeiterrundeSchulungen\Service\FzConfigService;
 use OCA\Leiterrunde\Exception\ApiException;
+use OCA\Leiterrunde\Exception\ForbiddenException;
 use OCA\Leiterrunde\Service\AuditService;
 use OCA\Leiterrunde\Service\PermissionService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\JSONResponse;
+use OCP\IGroupManager;
 use OCP\IRequest;
+use OCP\IUserManager;
 use Psr\Log\LoggerInterface;
 
 class FzController extends ApiController {
@@ -30,6 +34,9 @@ class FzController extends ApiController {
 		private PermissionService $perm,
 		private FzRecordMapper $mapper,
 		private AuditService $audit,
+		private FzConfigService $fzConfig,
+		private IUserManager $userManager,
+		private IGroupManager $groupManager,
 	) {
 		parent::__construct(Application::APP_ID, $request, $logger);
 	}
@@ -44,14 +51,71 @@ class FzController extends ApiController {
 	}
 
 	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function config(): JSONResponse {
+		return $this->wrap(function () {
+			if (!$this->perm->has('fz.read') && !$this->perm->has('fz.write')) {
+				throw new ForbiddenException('No permission for certificates of conduct');
+			}
+			$canWrite = $this->fzConfig->canWrite();
+			$config = $this->fzConfig->get() + ['can_write' => $canWrite];
+			if (!$canWrite) {
+				$config['approver_users'] = [];
+				$config['approver_groups'] = [];
+			}
+			return $config;
+		});
+	}
+
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function approverOptions(?string $search = null): JSONResponse {
+		return $this->wrap(function () use ($search) {
+			$this->fzConfig->requireWrite();
+			$q = trim((string)$search);
+			if ($q === '') {
+				return ['users' => [], 'groups' => []];
+			}
+			$users = [];
+			foreach ($this->userManager->searchDisplayName($q, 10) as $user) {
+				$users[] = ['id' => $user->getUID(), 'label' => $user->getDisplayName()];
+			}
+			$groups = [];
+			foreach ($this->groupManager->search($q, 10) as $group) {
+				$groups[] = ['id' => $group->getGID(), 'label' => $group->getDisplayName()];
+			}
+			return ['users' => $users, 'groups' => $groups];
+		});
+	}
+
+	#[NoAdminRequired]
+	public function updateConfig(): JSONResponse {
+		return $this->wrap(function () {
+			$this->fzConfig->requireWrite();
+			$params = $this->request->getParams();
+			$before = $this->fzConfig->get();
+			$after = $this->fzConfig->update([
+				'approver_users' => $params['approver_users'] ?? null,
+				'approver_groups' => $params['approver_groups'] ?? null,
+				'default_valid_months' => $params['default_valid_months'] ?? null,
+				'required' => $params['required'] ?? null,
+				'required_for_event' => $params['required_for_event'] ?? null,
+			]);
+			$this->audit->diff('fz_config', 1, $before, $after);
+			return $after + ['can_write' => true];
+		});
+	}
+
+	#[NoAdminRequired]
 	public function create(
 		int $person_id,
 		string $issued_at,
-		int $valid_months = 36,
+		?int $valid_months = null,
 		?string $notes = null,
 	): JSONResponse {
 		return $this->wrap(function () use ($person_id, $issued_at, $valid_months, $notes) {
-			$this->perm->require('fz.write');
+			$this->fzConfig->requireWrite();
+			$valid_months ??= $this->fzConfig->get()['default_valid_months'];
 			$d = \DateTimeImmutable::createFromFormat('!Y-m-d', $issued_at);
 			if ($d === false || !in_array($valid_months, [36, 60], true)) {
 				throw new ApiException('Invalid data (date YYYY-MM-DD, validity 36 or 60 months)', 422);
@@ -77,7 +141,7 @@ class FzController extends ApiController {
 		?string $notes = null,
 	): JSONResponse {
 		return $this->wrap(function () use ($id, $issued_at, $valid_months, $notes) {
-			$this->perm->require('fz.write');
+			$this->fzConfig->requireWrite();
 			$r = $this->mapper->find($id);
 			$before = $r->jsonSerialize();
 			if ($issued_at !== null) {
@@ -105,7 +169,7 @@ class FzController extends ApiController {
 	#[NoAdminRequired]
 	public function destroy(int $id): JSONResponse {
 		return $this->wrap(function () use ($id) {
-			$this->perm->require('fz.write');
+			$this->fzConfig->requireWrite();
 			$this->mapper->delete($this->mapper->find($id));
 			$this->audit->diff('fz', $id, null, ['_action' => 'deleted']);
 			return ['ok' => true];
