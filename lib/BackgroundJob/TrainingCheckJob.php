@@ -83,6 +83,7 @@ class TrainingCheckJob extends TimedJob {
 				$person, 'type:' . $fz['type_id'], $fz['state'],
 				$recipients['groups'], $recipients['users'],
 				'Training "' . ($fz['name'] ?? "F\u{00fc}hrungszeugnis") . '"',
+				false,
 			);
 		}
 	}
