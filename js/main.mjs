@@ -12,6 +12,18 @@ let ORGS = [];
 async function loadOrgs(api) { ORGS = await api('/organisations'); }
 const orgName = id => (ORGS.find(o => o.id === id) || {}).name || null;
 
+/* Hours matter when the type itself or one of its ancestors has a minimum-hour rule. */
+function typeTracksHours(type) {
+	const seen = new Set();
+	let current = type;
+	while (current && !seen.has(current.id)) {
+		if (+current.min_hours > 0) return true;
+		seen.add(current.id);
+		current = TYPES.find(t => String(t.id) === String(current.parent_id));
+	}
+	return false;
+}
+
 /* Organisation picker: fuzzy suggestions from all existing organisations; "create new" is offered for unknown names. */
 function orgInput(api, value = null) {
 	let orgId = value ? value.id : null;
@@ -259,6 +271,13 @@ function recordForm(v, ME, { api, coreApi }, r) {
 	const typeSel = h('select', {}, ...TYPES.map(t => h('option', { value: t.id, selected: t.id === r.type_id }, t.name)));
 	const date = dateInput({ value: r.attended_date });
 	const hours = h('input', { type: 'number', step: '0.5', min: 0, value: r.hours });
+	const hoursField = field(_t('Hours'), hours, 2);
+	const updateHoursVisibility = () => {
+		const selectedType = TYPES.find(t => String(t.id) === String(typeSel.value));
+		hoursField.style.display = typeTracksHours(selectedType) ? '' : 'none';
+	};
+	typeSel.addEventListener('change', updateHoursVisibility);
+	updateHoursVisibility();
 	const canEditType = !!(TYPES.find(t => t.id === r.type_id) || {}).can_edit;
 	const validityOverride = h('input', { type: 'number', min: 1, max: 1200, value: r.validity_months || '', placeholder: _t('Type default') });
 	const titleI = h('input', { value: r.title || '' });
@@ -279,7 +298,10 @@ function recordForm(v, ME, { api, coreApi }, r) {
 		catch (e) { toast(e.message); }
 	});
 	fileRow.append(fileInput, uploadBtn);
-	if (r.file_id) fileRow.append(h('button', { class: 'lr-btn quiet', onclick: async () => {
+	const recordType = TYPES.find(t => t.id === r.type_id) || {};
+	const ownPending = ME.person && r.person_id === ME.person.id && r.created_by === ME.uid && r.status === 'pending';
+	const mustKeepFile = ownPending && recordType.own_file_required !== false;
+	if (r.file_id && !mustKeepFile) fileRow.append(h('button', { class: 'lr-btn quiet', onclick: async () => {
 		if (!confirm(_t('Remove the file from this record?'))) return;
 		try { const u = await api('/training-records/' + r.id + '/file', { method: 'DELETE' }); toast(_t('File removed'), false); recordForm(v, ME, { api, coreApi }, u); }
 		catch (e) { toast(e.message); }
@@ -287,11 +309,11 @@ function recordForm(v, ME, { api, coreApi }, r) {
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Edit record') }),
 		h('div', { class: 'lr-form lr-formgrid' },
 			field(_t('Training type'), typeSel, 4), field(_t('Date'), date.el, 3),
-			field(_t('Hours'), hours, 2), canEditType ? field(_t('Validity override'), validityOverride, 3, _t('Months; empty uses the type default')) : null, field(_t('Title'), titleI, 6), field(_t('Organisation'), org.el, 6), field(_t('Notes'), notes, 12),
+			hoursField, canEditType ? field(_t('Validity override'), validityOverride, 3, _t('Months; empty uses the type default')) : null, field(_t('Title'), titleI, 6), field(_t('Organisation'), org.el, 6), field(_t('Notes'), notes, 12),
 			field(_t('File (record)'), fileRow, 12),
 			formActions(
 				h('button', { class: 'lr-btn', onclick: async () => {
-					try { await org.ready(); await api('/training-records/' + r.id, { method: 'PUT', json: { type_id: +typeSel.value, attended_date: date.input.value, hours: +hours.value || 0, ...(canEditType ? { validity_months: validityOverride.value === '' ? null : +validityOverride.value } : {}), title: titleI.value || null, notes: notes.value || null, organisation_id: org.get() } }); toast(_t('Saved'), false); viewNachweise(v, ME, { api, coreApi }); }
+					try { await org.ready(); await api('/training-records/' + r.id, { method: 'PUT', json: { type_id: +typeSel.value, attended_date: date.input.value, ...(hoursField.style.display === 'none' ? {} : { hours: +hours.value || 0 }), ...(canEditType ? { validity_months: validityOverride.value === '' ? null : +validityOverride.value } : {}), title: titleI.value || null, notes: notes.value || null, organisation_id: org.get() } }); toast(_t('Saved'), false); viewNachweise(v, ME, { api, coreApi }); }
 					catch (e) { toast(e.message); }
 				} }, _t('Save')),
 				h('button', { class: 'lr-btn secondary', onclick: () => viewNachweise(v, ME, { api, coreApi }) }, _t('Cancel')))));
@@ -309,7 +331,9 @@ async function viewTypen(v, ME, ctx) {
 			...TYPES.filter(x => !t || x.id !== t.id).map(x => h('option', { value: x.id, selected: t && t.parent_id === x.id }, x.name)));
 		const mkCheck = (x) => { const c = h('input', { type: 'checkbox' }); c.checked = !!x; return c; };
 		const rq = mkCheck(t ? t.required : false),
-			re = mkCheck(t ? t.required_for_event : false), ac = mkCheck(t ? t.active : true);
+			re = mkCheck(t ? t.required_for_event : false), ac = mkCheck(t ? t.active : true),
+			allowOwn = mkCheck(t ? t.allow_own_submit !== false : true),
+			ownFile = mkCheck(t ? t.own_file_required !== false : true);
 		const sort = h('input', { type: 'number', value: t ? t.sort : 0 });
 		const viewerUsers = approverMultiInput(api, 'users', t ? t.viewer_users : []);
 		const viewerGroups = approverMultiInput(api, 'groups', t ? t.viewer_groups : []);
@@ -323,6 +347,7 @@ async function viewTypen(v, ME, ctx) {
 			const body = { name: name.value, validity_months: +validity.value, sort: +sort.value,
 				min_hours: +minHours.value || 0, parent_id: parent.value === '' ? null : +parent.value,
 				required: rq.checked, required_for_event: re.checked, active: ac.checked,
+				allow_own_submit: allowOwn.checked, own_file_required: ownFile.checked,
 				viewer_users: viewerUsers.get(), viewer_groups: viewerGroups.get(),
 				editor_users: editorUsers.get(), editor_groups: editorGroups.get(),
 				approver_users: approverUsers.get(), approver_groups: approverGroups.get() };
@@ -349,6 +374,9 @@ async function viewTypen(v, ME, ctx) {
 				h('div', { class: 'lr-f col-12' },
 					checkField(_t('Required for everyone'), rq),
 					checkField(_t('Required for events'), re), checkField(_t('Active'), ac)),
+				h('div', { class: 'lr-f col-12' },
+					checkField(_t('Users may submit this type themselves'), allowOwn),
+					checkField(_t('File required for own submissions'), ownFile)),
 				formActions(save, cancel)));
 	};
 	const lv = listView({
@@ -476,8 +504,9 @@ async function viewNachweisNeu(v, ME, { api, coreApi }) {
 		}), 12),
 		selWrap,
 	] : [];
-	const availableTypes = canOther ? TYPES.filter(t => t.can_edit) : TYPES;
+	const availableTypes = canOther ? TYPES.filter(t => t.can_edit) : TYPES.filter(t => t.allow_own_submit !== false);
 	const typeSel = h('select', {}, ...availableTypes.map(t => h('option', { value: t.id }, t.name)));
+	const selectedType = () => availableTypes.find(t => String(t.id) === String(typeSel.value));
 	const date = dateInput();
 	const units = h('input', { type: 'number', step: '0.5', min: 0, value: 0 });
 	const unitMin = h('select', {}, ...[60, 45, 30].map(m => h('option', { value: m }, _t('à {min} min', { min: m }))));
@@ -490,24 +519,39 @@ async function viewNachweisNeu(v, ME, { api, coreApi }) {
 	const titleI = h('input', {});
 	const validityOverride = h('input', { type: 'number', min: 1, max: 1200, placeholder: _t('Type default') });
 	const validityField = field(_t('Validity override'), validityOverride, 3, _t('Months; only editors may change the type default'));
-	const updateValidityVisibility = () => {
-		const selectedType = availableTypes.find(t => String(t.id) === String(typeSel.value));
-		validityField.style.display = selectedType?.can_edit ? '' : 'none';
-	};
-	typeSel.addEventListener('change', updateValidityVisibility);
-	updateValidityVisibility();
+	const unitsField = field(_t('Units'), units, 2, unitsHint);
+	const unitMinField = field(_t('Unit length'), unitMin, 2);
 	const org = orgInput(api);
 	const file = h('input', { type: 'file', accept: '.pdf,.jpg,.jpeg,.png,.heic' });
+	const fileHint = h('span', {});
+	const fileField = field(_t('File (record)'), file, 6, fileHint);
+	const updateTypeFields = () => {
+		const type = selectedType();
+		validityField.style.display = type?.can_edit ? '' : 'none';
+		const showHours = typeTracksHours(type);
+		unitsField.style.display = showHours ? '' : 'none';
+		unitMinField.style.display = showHours ? '' : 'none';
+		const fileRequired = type?.own_file_required !== false;
+		file.required = !canOther && fileRequired;
+		fileHint.textContent = canOther
+			? _t('The file is attached to every selected person.')
+			: (fileRequired ? _t('Required for this training type.') : _t('Optional for this training type.'));
+	};
+	typeSel.addEventListener('change', updateTypeFields);
+	updateTypeFields();
 	const submit = h('button', { class: 'lr-btn', onclick: async () => {
 		const ids = canOther ? [...selected.keys()] : (ME.person ? [ME.person.id] : []);
 		if (!ids.length) { toast(_t('Please select a person')); return; }
 		if (file.files[0]?.size > 20 * 1024 * 1024) { toast(_t('File is larger than 20 MB')); return; }
+		const type = selectedType();
+		const ownSubmissionIncluded = !canOther || (ME.person && ids.includes(ME.person.id));
+		if (ownSubmissionIncluded && type?.own_file_required !== false && !file.files[0]) { toast(_t('Please select a file')); return; }
 		submit.disabled = true;
 		await org.ready();
 		for (const pid of ids) {
 			const fd = new FormData();
 			fd.append('person_id', pid); fd.append('type_id', typeSel.value);
-			fd.append('attended_date', date.input.value); fd.append('hours', (+units.value || 0) * (+unitMin.value) / 60);
+			fd.append('attended_date', date.input.value); fd.append('hours', typeTracksHours(type) ? (+units.value || 0) * (+unitMin.value) / 60 : 0);
 			if (validityField.style.display !== 'none' && validityOverride.value !== '') fd.append('validity_months', +validityOverride.value);
 			fd.append('title', titleI.value);
 			if (org.get() !== null) fd.append('organisation_id', org.get());
@@ -522,9 +566,9 @@ async function viewNachweisNeu(v, ME, { api, coreApi }) {
 	const form = h('div', { class: 'lr-form lr-formgrid' },
 		...personUI,
 		field(_t('Training type'), typeSel, 4), field(_t('Date'), date.el, 4),
-		field(_t('Units'), units, 2, unitsHint), field(_t('Unit length'), unitMin, 2), validityField, field(_t('Title'), titleI, 6),
+		unitsField, unitMinField, validityField, field(_t('Title'), titleI, 6),
 		field(_t('Organisation'), org.el, 6),
-		field(_t('File (record)'), file, 6, canOther ? _t('The file is attached to every selected person.') : null),
+		fileField,
 		formActions(submit,
 			h('button', { class: 'lr-btn secondary', onclick: () => location.hash = canOther ? '#/nachweise' : '#/mein' }, _t('Cancel'))));
 	const draft = canOther ? { clear() {} } : persistForm(form, APP + '.record-new');

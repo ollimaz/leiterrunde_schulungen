@@ -182,7 +182,14 @@
     "Too many users": "Zu viele Benutzende",
     "Too many groups": "Zu viele Gruppen",
     "Invalid user": "Ungültiger Benutzer",
-    "Invalid group": "Ungültige Gruppe"
+    "Invalid group": "Ungültige Gruppe",
+    "Users may submit this type themselves": "Benutzende dürfen diese Schulungsart selbst einreichen",
+    "File required for own submissions": "Datei bei eigenen Einreichungen erforderlich",
+    "Required for this training type.": "Für diese Schulungsart erforderlich.",
+    "Optional for this training type.": "Für diese Schulungsart optional.",
+    "Please select a file": "Bitte eine Datei auswählen",
+    "A file is required for this training type": "Für diese Schulungsart ist eine Datei erforderlich",
+    "This training type cannot be submitted by users": "Diese Schulungsart kann nicht selbst eingereicht werden"
   },
   "pluralForm": "nplurals=2; plural=(n != 1);"
 }

@@ -86,4 +86,25 @@ class TrainingTypesControllerTest extends TestCase {
 		$this->assertSame(['carol'], $rows[0]['editor_users']);
 		$this->assertSame(['schulung'], $rows[0]['editor_groups']);
 	}
+	public function testCreateStoresSubmissionSettings(): void {
+		$perm = $this->createMock(PermissionService::class);
+		$perm->expects($this->once())->method('require')->with('training.types.write');
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->expects($this->once())->method('insert')->willReturnCallback(static function (TrainingType $type): TrainingType {
+			$type->setId(9);
+			return $type;
+		});
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->method('normalizeUsers')->willReturn([]);
+		$approval->method('normalizeGroups')->willReturn([]);
+
+		$response = $this->controller($perm, $types, $approval)->create(
+			'Führungszeugnis', 36, 0.0, null, true, true, -100, true, false, false
+		);
+
+		$this->assertSame(201, $response->getStatus());
+		$this->assertFalse($response->getData()['allow_own_submit']);
+		$this->assertFalse($response->getData()['own_file_required']);
+	}
+
 }

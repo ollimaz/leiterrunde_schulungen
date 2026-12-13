@@ -44,6 +44,10 @@ use OCP\AppFramework\Db\Entity;
  * @method void setEditorGroups(?string $v)
  * @method bool getIsFz()
  * @method void setIsFz(bool $v)
+ * @method bool getAllowOwnSubmit()
+ * @method void setAllowOwnSubmit(bool $v)
+ * @method bool getOwnFileRequired()
+ * @method void setOwnFileRequired(bool $v)
  */
 class TrainingType extends BaseEntity {
 	protected string $name = '';
@@ -61,6 +65,8 @@ class TrainingType extends BaseEntity {
 	protected ?string $editorUsers = null;
 	protected ?string $editorGroups = null;
 	protected bool $isFz = false;
+	protected bool $allowOwnSubmit = true;
+	protected bool $ownFileRequired = true;
 
 	public function __construct() {
 		$this->addType('validityMonths', 'integer');
@@ -70,6 +76,8 @@ class TrainingType extends BaseEntity {
 		$this->addType('sort', 'integer');
 		$this->addType('active', 'boolean');
 		$this->addType('isFz', 'boolean');
+		$this->addType('allowOwnSubmit', 'boolean');
+		$this->addType('ownFileRequired', 'boolean');
 	}
 
 	/** @return string[] */

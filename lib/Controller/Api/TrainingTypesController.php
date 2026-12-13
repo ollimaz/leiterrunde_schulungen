@@ -93,6 +93,8 @@ class TrainingTypesController extends ApiController {
 		bool $required_for_event = false,
 		int $sort = 0,
 		bool $active = true,
+		bool $allow_own_submit = true,
+		bool $own_file_required = true,
 		?array $approver_users = null,
 		?array $approver_groups = null,
 		?array $viewer_users = null,
@@ -100,7 +102,7 @@ class TrainingTypesController extends ApiController {
 		?array $editor_users = null,
 		?array $editor_groups = null,
 	): JSONResponse {
-		return $this->wrap(function () use ($name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active, $approver_users, $approver_groups, $viewer_users, $viewer_groups, $editor_users, $editor_groups) {
+		return $this->wrap(function () use ($name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active, $allow_own_submit, $own_file_required, $approver_users, $approver_groups, $viewer_users, $viewer_groups, $editor_users, $editor_groups) {
 			$this->perm->require('training.types.write');
 			if (trim($name) === '' || $validity_months < 0 || !is_finite($min_hours) || $min_hours < 0 || $min_hours > 9999.99) {
 				throw new ApiException('Name required, validity >= 0, min_hours between 0 and 9999.99', 422);
@@ -117,6 +119,8 @@ class TrainingTypesController extends ApiController {
 			$t->setRequiredForEvent($required_for_event);
 			$t->setSort($sort);
 			$t->setActive($active);
+			$t->setAllowOwnSubmit($allow_own_submit);
+			$t->setOwnFileRequired($own_file_required);
 			$this->setAccessLists($t, [
 				'approver_users' => $approver_users,
 				'approver_groups' => $approver_groups,
@@ -142,6 +146,8 @@ class TrainingTypesController extends ApiController {
 		?bool $required_for_event = null,
 		?int $sort = null,
 		?bool $active = null,
+		?bool $allow_own_submit = null,
+		?bool $own_file_required = null,
 		?array $approver_users = null,
 		?array $approver_groups = null,
 		?array $viewer_users = null,
@@ -149,7 +155,7 @@ class TrainingTypesController extends ApiController {
 		?array $editor_users = null,
 		?array $editor_groups = null,
 	): JSONResponse {
-		return $this->wrap(function () use ($id, $name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active, $approver_users, $approver_groups, $viewer_users, $viewer_groups, $editor_users, $editor_groups) {
+		return $this->wrap(function () use ($id, $name, $validity_months, $min_hours, $parent_id, $required, $required_for_event, $sort, $active, $allow_own_submit, $own_file_required, $approver_users, $approver_groups, $viewer_users, $viewer_groups, $editor_users, $editor_groups) {
 			$this->perm->require('training.types.write');
 			$t = $this->mapper->find($id);
 			$before = $t->jsonSerialize();
@@ -181,6 +187,12 @@ class TrainingTypesController extends ApiController {
 			}
 			if ($active !== null) {
 				$t->setActive($active);
+			}
+			if ($allow_own_submit !== null) {
+				$t->setAllowOwnSubmit($allow_own_submit);
+			}
+			if ($own_file_required !== null) {
+				$t->setOwnFileRequired($own_file_required);
 			}
 			$this->patchAccessLists($t, [
 				'approver_users' => $approver_users,

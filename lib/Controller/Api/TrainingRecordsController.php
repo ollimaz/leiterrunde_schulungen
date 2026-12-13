@@ -117,6 +117,9 @@ class TrainingRecordsController extends ApiController {
 			$type = $this->typeMapper->find($type_id);
 			if ($isOwn) {
 				$this->perm->require('training.records.submitOwn');
+				if (!$type->getAllowOwnSubmit()) {
+					throw new ForbiddenException('This training type cannot be submitted by users');
+				}
 			} else {
 				$this->approval->requireEditForType($type);
 			}
@@ -130,6 +133,11 @@ class TrainingRecordsController extends ApiController {
 			}
 			if ($validity_months !== null && ($validity_months < 1 || $validity_months > 1200)) {
 				throw new ApiException('Invalid validity override', 422);
+			}
+			$upload = $this->request->getUploadedFile('file');
+			$hasUpload = is_array($upload) && !empty($upload['tmp_name']) && is_file($upload['tmp_name']);
+			if ($isOwn && $type->getOwnFileRequired() && !$hasUpload) {
+				throw new ApiException('A file is required for this training type', 422);
 			}
 			$user = $this->perm->requireLoggedIn();
 			$r = new TrainingRecord();
@@ -149,8 +157,7 @@ class TrainingRecordsController extends ApiController {
 			$r->setStatus('pending');
 			$r->setCreatedBy($user->getUID());
 			$r->setCreatedAt(time());
-			$upload = $this->request->getUploadedFile('file');
-			if (is_array($upload) && !empty($upload['tmp_name']) && is_file($upload['tmp_name'])) {
+			if ($hasUpload) {
 				$vars = $this->docVars($person_id);
 
 				$stored = $this->files->store('nachweis', $user->getUID(), $upload, $vars);
@@ -245,8 +252,17 @@ class TrainingRecordsController extends ApiController {
 			$before = $r->jsonSerialize();
 			if ($type_id !== null) {
 				$targetType = $this->typeMapper->find($type_id);
-				if ($type_id !== $r->getTypeId() && !$this->isOwnPendingRecord($r)) {
-					$this->approval->requireEditForType($targetType);
+				if ($type_id !== $r->getTypeId()) {
+					if ($this->isOwnPendingRecord($r)) {
+						if (!$targetType->getAllowOwnSubmit()) {
+							throw new ForbiddenException('This training type cannot be submitted by users');
+						}
+						if ($targetType->getOwnFileRequired() && $r->getFileId() === null) {
+							throw new ApiException('A file is required for this training type', 422);
+						}
+					} else {
+						$this->approval->requireEditForType($targetType);
+					}
 				}
 				$r->setTypeId($type_id);
 			}
@@ -355,6 +371,10 @@ class TrainingRecordsController extends ApiController {
 			$this->assertCanMutate($r);
 			if ($r->getFileId() === null || $r->getFileOwner() === null) {
 				throw new ApiException('No file present', 404);
+			}
+			$type = $this->typeMapper->find($r->getTypeId());
+			if ($this->isOwnPendingRecord($r) && $type->getOwnFileRequired()) {
+				throw new ApiException('A file is required for this training type', 422);
 			}
 			$before = $r->jsonSerialize();
 			$this->removeStoredFile($r);

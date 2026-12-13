@@ -48,6 +48,8 @@ function textOf(root) {
 }
 
 const buttons = (root, label) => nodes(root, n => n.tag === 'button' && textOf(n) === label);
+const fieldByLabel = (root, label) => nodes(root, n => n.tag === 'label' && n.children?.[0] === label)[0];
+const change = input => (input.listeners.change || []).forEach(fn => fn());
 
 function setup({ types = [], records = [], persons = [], personStatus = null, matrix = [] } = {}) {
 	let app;
@@ -210,6 +212,7 @@ test('migrated certificates are managed as normal training types and no FZ API i
 test('type form round-trips viewer, editor, and approver users and groups', async () => {
 	const types = [{
 		id: 1, active: true, name: 'Type', min_hours: '0.00', validity_months: 12, sort: 0,
+		allow_own_submit: false, own_file_required: false,
 		viewer_users: ['viewer'], viewer_groups: ['viewers'],
 		editor_users: ['editor'], editor_groups: ['editors'],
 		approver_users: ['alice'], approver_groups: ['leiterrunde_schulung'],
@@ -228,6 +231,8 @@ test('type form round-trips viewer, editor, and approver users and groups', asyn
 	assert.deepEqual([...write.options.json.editor_groups], ['editors']);
 	assert.deepEqual([...write.options.json.approver_users], ['alice']);
 	assert.deepEqual([...write.options.json.approver_groups], ['leiterrunde_schulung']);
+	assert.equal(write.options.json.allow_own_submit, false);
+	assert.equal(write.options.json.own_file_required, false);
 });
 
 test('record creation offers only editable types when submitting for others', async () => {
@@ -241,15 +246,73 @@ test('record creation offers only editable types when submitting for others', as
 	assert.deepEqual(select.children.map(o => o.attrs.value), [1]);
 });
 
-test('own record creation still offers all types because approval is a separate step', async () => {
+test('own record creation hides types that disabled self-service submission', async () => {
 	const types = [
-		{ id: 1, active: true, name: 'Editable', can_edit: false },
-		{ id: 2, active: true, name: 'Restricted', can_edit: false },
+		{ id: 1, active: true, name: 'Open', can_edit: false, allow_own_submit: true },
+		{ id: 2, active: true, name: 'Editor only', can_edit: false, allow_own_submit: false },
 	];
 	const env = setup({ types, persons });
 	await env.render('#/nachweis-neu', { person: { id: 1 } });
 	const select = nodes(env.view, n => n.tag === 'select')[0];
-	assert.deepEqual(select.children.map(o => o.attrs.value), [1, 2]);
+	assert.deepEqual(select.children.map(o => o.attrs.value), [1]);
+});
+
+
+test('record creation hides hours when neither type nor ancestors require them', async () => {
+	const types = [
+		{ id: 1, active: true, name: 'Certificate', can_edit: false, allow_own_submit: true, own_file_required: false, min_hours: '0.00' },
+		{ id: 2, active: true, name: 'Parent hours', can_edit: false, allow_own_submit: true, own_file_required: false, min_hours: '4.00' },
+		{ id: 3, active: true, name: 'Child hours', parent_id: 2, can_edit: false, allow_own_submit: true, own_file_required: false, min_hours: '0.00' },
+	];
+	const env = setup({ types, persons });
+	await env.render('#/nachweis-neu', { person: { id: 1 } });
+	const select = nodes(env.view, n => n.tag === 'select')[0];
+	select.value = 1;
+	change(select);
+	assert.equal(fieldByLabel(env.view, 'Units').style.display, 'none');
+	assert.equal(fieldByLabel(env.view, 'Unit length').style.display, 'none');
+	select.value = 3;
+	change(select);
+	assert.equal(fieldByLabel(env.view, 'Units').style.display, '');
+	assert.equal(fieldByLabel(env.view, 'Unit length').style.display, '');
+});
+
+test('own submission enforces configured file requirement in the form', async () => {
+	const types = [{ id: 1, active: true, name: 'Type', can_edit: false, allow_own_submit: true, own_file_required: true, min_hours: '0.00' }];
+	const env = setup({ types, persons });
+	await env.render('#/nachweis-neu', { person: { id: 1 } });
+	const select = nodes(env.view, n => n.tag === 'select')[0];
+	select.value = 1;
+	change(select);
+	await buttons(env.view, 'Submit')[0].click();
+	assert.ok(env.messages.includes('Please select a file'));
+	assert.equal(env.calls.some(c => c.path === '/training-records' && c.options?.method === 'POST'), false);
+});
+
+test('own submission without required file posts zero hours for hourless types', async () => {
+	const types = [{ id: 1, active: true, name: 'Führungszeugnis', can_edit: false, allow_own_submit: true, own_file_required: false, min_hours: '0.00' }];
+	const env = setup({ types, persons });
+	await env.render('#/nachweis-neu', { person: { id: 1 } });
+	const select = nodes(env.view, n => n.tag === 'select')[0];
+	select.value = 1;
+	change(select);
+	assert.match(textOf(env.view), /Optional for this training type/);
+	await buttons(env.view, 'Submit')[0].click();
+	const write = env.calls.find(c => c.path === '/training-records' && c.options?.method === 'POST');
+	assert.ok(write);
+	assert.equal(write.options.body.get('hours'), '0');
+	assert.equal(write.options.body.get('file'), null);
+});
+
+
+test('required submission files can be replaced but not removed by the owner', async () => {
+	const types = [{ id: 1, active: true, name: 'Type', can_edit: false, allow_own_submit: true, own_file_required: true, min_hours: '0.00' }];
+	const records = [{ id: 1, person_id: 1, type_id: 1, status: 'pending', attended_date: '2026-12-01', created_by: 'admin', file_id: 10, file_name: 'proof.pdf', hours: 0 }];
+	const env = setup({ types, records, persons });
+	await env.render('#/nachweise', { uid: 'admin', person: { id: 1 } });
+	await buttons(env.listViews['nachweise-v2'].rendered[0], 'Edit')[0].click();
+	assert.match(textOf(env.view), /Replace file/);
+	assert.doesNotMatch(textOf(env.view), /Remove file/);
 });
 
 test('overview hides an optional migrated certificate and shows a required one', async () => {
