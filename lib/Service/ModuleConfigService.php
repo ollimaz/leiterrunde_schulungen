@@ -19,11 +19,6 @@ class ModuleConfigService {
 		'warn_days' => '60',
 		'hours_window_months' => '36',
 		'scope_statuses' => 'aktiv,nwl',
-		'fz_approver_users' => '[]',
-		'fz_approver_groups' => '[]',
-		'fz_default_valid_months' => '36',
-		'fz_required' => '1',
-		'fz_required_for_event' => '1',
 	];
 
 	public function __construct(private IAppConfig $appConfig) {

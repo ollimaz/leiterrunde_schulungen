@@ -43,14 +43,8 @@ class SchulungenModule implements IModule, ITrainingCheckProvider {
 	public function getCapabilities(): array {
 		return [
 			new CapabilityDefinition('training.types.write', $this->l10n->t('Maintain training types'), $this->l10n->t('Training'), ['schulung', 'admin']),
-			new CapabilityDefinition('training.records.readAll', $this->l10n->t('Read all training records'), $this->l10n->t('Training'), ['schulung', 'vorstand', 'admin']),
-			new CapabilityDefinition('training.records.approve', $this->l10n->t('Approve training records'), $this->l10n->t('Training'), ['schulung', 'admin']),
 			new CapabilityDefinition('training.records.submitOwn', $this->l10n->t('Submit own training records'), $this->l10n->t('Training'), ['any']),
-			new CapabilityDefinition('training.records.submitOther', $this->l10n->t('Submit records for others'), $this->l10n->t('Training'), ['schulung', 'admin']),
 			new CapabilityDefinition('training.check', $this->l10n->t('Supervisor check'), $this->l10n->t('Training'), ['schulung', 'vorstand', 'admin']),
-			new CapabilityDefinition('fz.read', $this->l10n->t('Read certificates of conduct'), $this->l10n->t('Training'), ['fz'], ['fz']),
-			new CapabilityDefinition('fz.write', $this->l10n->t('Write certificates of conduct'), $this->l10n->t('Training'), ['fz'], ['fz']),
-			new CapabilityDefinition('fz.expiry.read', $this->l10n->t('Read certificate of conduct expiry dates'), $this->l10n->t('Training'), ['fz', 'vorstand', 'schulung']),
 		];
 	}
 
@@ -80,20 +74,20 @@ class SchulungenModule implements IModule, ITrainingCheckProvider {
 			} catch (\Throwable) {
 			}
 		}
-		if ($this->perm->has('training.records.approve', $uid)) {
-			try {
-				$types = [];
-				foreach ($this->typeMapper->findAll() as $type) {
-					$types[$type->getId()] = $type;
-				}
-				$recs = array_values(array_filter(
-					$this->recordMapper->findFiltered(null, null, 'pending'),
-					fn ($r) => isset($types[$r->getTypeId()]) && $this->approval->canApproveType($types[$r->getTypeId()], $uid)
-				));
+		try {
+			$types = [];
+			foreach ($this->typeMapper->findAll() as $type) {
+				$types[$type->getId()] = $type;
+			}
+			$recs = array_values(array_filter(
+				$this->recordMapper->findFiltered(null, null, 'pending'),
+				fn ($r) => isset($types[$r->getTypeId()]) && $this->approval->canApproveType($types[$r->getTypeId()], $uid)
+			));
+			if ($recs !== [] || array_filter($types, fn ($type) => $this->approval->canApproveType($type, $uid)) !== []) {
 				$items = array_slice(array_map(static fn ($r) => ['label' => 'Person #' . $r->getPersonId() . ' (' . $r->getAttendedDate() . ')'], $recs), 0, 5);
 				$tiles[] = new OverviewTile('training.pending', $this->l10n->t('Records to review'), count($items) > 0 ? 'warn' : 'ok', count($recs), $items, '/apps/leiterrunde_schulungen/#/nachweise');
-			} catch (\Throwable) {
 			}
+		} catch (\Throwable) {
 		}
 		if ($this->perm->has('training.check', $uid)) {
 			try {

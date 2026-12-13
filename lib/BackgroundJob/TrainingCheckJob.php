@@ -12,14 +12,13 @@ namespace OCA\LeiterrundeSchulungen\BackgroundJob;
 use OCA\Leiterrunde\Db\PersonMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
 use OCA\Leiterrunde\Service\NotificationService;
-use OCA\Leiterrunde\Service\PermissionService;
 use OCA\Leiterrunde\Service\SettingsService;
 use OCA\Leiterrunde\Service\StateService;
+use OCA\LeiterrundeSchulungen\Service\TrainingApprovalService;
 use OCA\LeiterrundeSchulungen\Service\TrainingStatusService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJob;
 use OCP\BackgroundJob\TimedJob;
-use OCP\IUserManager;
 use Psr\Log\LoggerInterface;
 
 class TrainingCheckJob extends TimedJob {
@@ -34,7 +33,7 @@ class TrainingCheckJob extends TimedJob {
 		private NotificationService $notificationService,
 		private SettingsService $settings,
 		private \OCA\LeiterrundeSchulungen\Service\ModuleConfigService $moduleConfig,
-		private IUserManager $userManager,
+		private TrainingApprovalService $approval,
 		private LoggerInterface $logger,
 	) {
 		parent::__construct($time);
@@ -45,45 +44,59 @@ class TrainingCheckJob extends TimedJob {
 	protected function run($argument): void {
 		$at = new \DateTimeImmutable('today');
 		$persons = $this->personMapper->findByStatuses(array_map('trim', explode(',', $this->moduleConfig->get('scope_statuses'))));
-		$requiredTypes = array_filter(
-			$this->typeMapper->findAll(true),
-			static fn ($t) => $t->getRequired()
-		);
+		$allTypes = $this->typeMapper->findAll(true);
+		$typesById = [];
+		foreach ($allTypes as $type) {
+			$typesById[$type->getId()] = $type;
+		}
 		foreach ($persons as $person) {
 			try {
-				$this->checkPerson($person, $requiredTypes, $at);
+				$this->checkPerson($person, $at, $typesById);
 			} catch (\Throwable $e) {
 				$this->logger->warning('Leiterrunde TrainingCheckJob: Fehler bei Person ' . $person->getId() . ': ' . $e->getMessage());
 			}
 		}
 	}
 
-	private function checkPerson($person, array $requiredTypes, \DateTimeImmutable $at): void {
+	private function checkPerson($person, \DateTimeImmutable $at, array $typesById): void {
 		$status = $this->statusService->personStatus($person, $at);
 		foreach ($status['types'] as $t) {
+			$recipients = $this->recipientsForType($typesById, (int)$t['type_id']);
 			$this->handleCheck(
 				$person, 'type:' . $t['type_id'], $t['state'],
-				$this->settings->notifyGroups('training'),
-				'Schulung „' . $t['name'] . '“',
+				$recipients['groups'], $recipients['users'],
+				'Training "' . $t['name'] . '"',
 			);
 		}
 		foreach ($status['hours'] as $check) {
+			$recipients = $this->recipientsForType($typesById, (int)$check['type_id']);
 			$this->handleCheck(
 				$person, 'hours:' . $check['type_id'], $check['state'],
-				$this->settings->notifyGroups('hours'),
-				'Stundenkonto „' . $check['name'] . '“',
+				$recipients['groups'], $recipients['users'],
+				'Hours account "' . $check['name'] . '"',
 			);
 		}
-		$fz = $this->statusService->fzStatus($person, $at);
-		$this->handleCheck(
-			$person, 'fz', $fz['state'],
-			[PermissionService::G_FZ],
-			'Extended certificate of conduct',
-			false
-		);
+		$fz = $status['fz'];
+		if (($fz['required'] ?? false) === true && isset($fz['type_id'])) {
+			$recipients = $this->recipientsForType($typesById, (int)$fz['type_id']);
+			$this->handleCheck(
+				$person, 'type:' . $fz['type_id'], $fz['state'],
+				$recipients['groups'], $recipients['users'],
+				'Training "' . ($fz['name'] ?? "F\u{00fc}hrungszeugnis") . '"',
+			);
+		}
 	}
 
-	private function handleCheck($person, string $checkKey, string $newState, array $groups, string $checkLabel, bool $notifyPerson = true): void {
+	/** @param array<int, \OCA\LeiterrundeSchulungen\Db\TrainingType> $typesById */
+	private function recipientsForType(array $typesById, int $typeId): array {
+		$type = $typesById[$typeId] ?? null;
+		if ($type === null) {
+			return ['groups' => [], 'users' => []];
+		}
+		return $this->approval->viewerRecipients($type);
+	}
+
+	private function handleCheck($person, string $checkKey, string $newState, array $groups, array $users, string $checkLabel, bool $notifyPerson = true): void {
 		$old = $this->stateService->transition('person', $person->getId(), $checkKey, $newState);
 		if ($old === $newState) {
 			return;
@@ -93,7 +106,7 @@ class TrainingCheckJob extends TimedJob {
 		}
 		$extraUid = ($notifyPerson && $this->settings->getBool('notify_person')) ? $person->getNcUserId() : null;
 		$name = trim($person->getFirstName() . ' ' . $person->getLastName());
-		$subject = $checkKey === 'fz' ? 'fz_state' : (str_starts_with($checkKey, 'hours') ? 'hours_state' : 'training_state');
+		$subject = str_starts_with($checkKey, 'hours') ? 'hours_state' : 'training_state';
 		$this->notificationService->notifyState(
 			$subject,
 			[
@@ -106,7 +119,8 @@ class TrainingCheckJob extends TimedJob {
 			$groups,
 			$extraUid,
 			$checkLabel . ': ' . $this->stateLabel($newState),
-			"Hallo,\n\nbei {$name} hat der Check „{$checkLabel}“ den Status „{$this->stateLabel($newState)}“ erreicht.\n\nPlease check in the Leiterrunde app.\n",
+			"Hello,\n\nThe check \"{$checkLabel}\" for {$name} reached the status \"{$this->stateLabel($newState)}\".\n\nPlease check in the Leiterrunde app.\n",
+			$users,
 		);
 	}
 

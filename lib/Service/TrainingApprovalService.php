@@ -14,6 +14,7 @@ use OCA\Leiterrunde\Exception\ForbiddenException;
 use OCA\Leiterrunde\Service\PermissionService;
 use OCA\LeiterrundeSchulungen\Db\TrainingType;
 use OCP\IGroupManager;
+use OCP\IUser;
 use OCP\IUserManager;
 
 class TrainingApprovalService {
@@ -26,27 +27,89 @@ class TrainingApprovalService {
 	) {
 	}
 
-	/**
-	 * Type restrictions narrow the existing approval capability; they never grant
-	 * approval to someone who does not hold training.records.approve.
-	 */
+	/** Editors and approvers implicitly receive read access because their work requires it. */
+	public function canViewType(TrainingType $type, ?string $uid = null): bool {
+		return $this->inAccessList($type->viewerUsers(), $type->viewerGroups(), $uid)
+			|| $this->canEditType($type, $uid)
+			|| $this->canApproveType($type, $uid);
+	}
+
+	public function canEditType(TrainingType $type, ?string $uid = null): bool {
+		return $this->inAccessList($type->editorUsers(), $type->editorGroups(), $uid);
+	}
+
 	public function canApproveType(TrainingType $type, ?string $uid = null): bool {
-		return $this->canApproveRestriction($type->approverUsers(), $type->approverGroups(), 'training.records.approve', $uid);
+		return $this->inAccessList($type->approverUsers(), $type->approverGroups(), $uid);
+	}
+
+	/** @throws ForbiddenException */
+	public function requireViewForType(TrainingType $type): void {
+		if (!$this->canViewType($type)) {
+			throw new ForbiddenException('No permission for this training type');
+		}
+	}
+
+	/** @throws ForbiddenException */
+	public function requireEditForType(TrainingType $type): void {
+		if (!$this->canEditType($type)) {
+			throw new ForbiddenException('No permission for this training type');
+		}
+	}
+
+	/** @throws ForbiddenException */
+	public function requireForType(TrainingType $type): void {
+		if (!$this->canApproveType($type)) {
+			throw new ForbiddenException('No permission for this training type');
+		}
 	}
 
 	/**
-	 * Restrictions narrow the given capability; they never grant it by themselves.
+	 * Principals allowed to view a type. Editors and approvers are included because
+	 * those roles imply view access.
+	 * @return array{users: string[], groups: string[]}
+	 */
+	public function viewerRecipients(TrainingType $type): array {
+		return $this->recipients(
+			[$type->viewerUsers(), $type->editorUsers(), $type->approverUsers()],
+			[$type->viewerGroups(), $type->editorGroups(), $type->approverGroups()],
+		);
+	}
+
+	/** @return array{users: string[], groups: string[]} */
+	public function approverRecipients(TrainingType $type): array {
+		return $this->recipients([$type->approverUsers()], [$type->approverGroups()]);
+	}
+
+	/**
+	 * @param string[][] $userLists
+	 * @param string[][] $groupLists
+	 * @return array{users: string[], groups: string[]}
+	 */
+	private function recipients(array $userLists, array $groupLists): array {
+		$users = [];
+		foreach ($userLists as $list) {
+			foreach ($list as $uid) {
+				$users[$uid] = true;
+			}
+		}
+		$groups = [];
+		foreach ($groupLists as $list) {
+			foreach ($list as $gid) {
+				$groups[$gid] = true;
+			}
+		}
+		return ['users' => array_keys($users), 'groups' => array_keys($groups)];
+	}
+
+	/**
 	 * @param string[] $users
 	 * @param string[] $groups
 	 */
-	public function canApproveRestriction(array $users, array $groups, string $capability, ?string $uid = null): bool {
-		if (!$this->perm->has($capability, $uid)) {
+	private function inAccessList(array $users, array $groups, ?string $uid): bool {
+		if ($users === [] && $groups === []) {
 			return false;
 		}
-		if ($users === [] && $groups === []) {
-			return true;
-		}
-		$user = $uid === null ? $this->perm->requireLoggedIn() : $this->userManager->get($uid);
+		$user = $this->resolveUser($uid);
 		if ($user === null) {
 			return false;
 		}
@@ -56,10 +119,14 @@ class TrainingApprovalService {
 		return array_intersect($this->groupManager->getUserGroupIds($user), $groups) !== [];
 	}
 
-	/** @throws ForbiddenException */
-	public function requireForType(TrainingType $type): void {
-		if (!$this->canApproveType($type)) {
-			throw new ForbiddenException('No permission for this training type');
+	private function resolveUser(?string $uid): ?IUser {
+		if ($uid !== null) {
+			return $this->userManager->get($uid);
+		}
+		try {
+			return $this->perm->requireLoggedIn();
+		} catch (ForbiddenException) {
+			return null;
 		}
 	}
 
@@ -78,7 +145,7 @@ class TrainingApprovalService {
 		$users = $this->normalizeIds($users, 'user');
 		foreach ($users as $uid) {
 			if ($this->userManager->get($uid) === null) {
-				throw new ApiException('Unknown approver user: %s', 422, [$uid]);
+				throw new ApiException('Unknown user: %s', 422, [$uid]);
 			}
 		}
 		return $users;
@@ -89,7 +156,7 @@ class TrainingApprovalService {
 		$groups = $this->normalizeIds($groups, 'group');
 		foreach ($groups as $gid) {
 			if (!$this->groupManager->groupExists($gid)) {
-				throw new ApiException('Unknown approver group: %s', 422, [$gid]);
+				throw new ApiException('Unknown group: %s', 422, [$gid]);
 			}
 		}
 		return $groups;
@@ -99,28 +166,28 @@ class TrainingApprovalService {
 	private function normalizeIds(array $ids, string $label): array {
 		if (count($ids) > self::MAX_APPROVERS) {
 			if ($label === 'user') {
-				throw new ApiException('Too many approver users', 422);
+				throw new ApiException('Too many users', 422);
 			}
-			throw new ApiException('Too many approver groups', 422);
+			throw new ApiException('Too many groups', 422);
 		}
 		$out = [];
 		foreach ($ids as $id) {
 			if (!is_string($id)) {
-				$this->throwInvalidApprover($label);
+				$this->throwInvalidPrincipal($label);
 			}
 			$id = trim($id);
 			if ($id === '' || mb_strlen($id) > 191) {
-				$this->throwInvalidApprover($label);
+				$this->throwInvalidPrincipal($label);
 			}
 			$out[$id] = true;
 		}
 		return array_keys($out);
 	}
 
-	private function throwInvalidApprover(string $label): never {
+	private function throwInvalidPrincipal(string $label): never {
 		if ($label === 'user') {
-			throw new ApiException('Invalid approver user', 422);
+			throw new ApiException('Invalid user', 422);
 		}
-		throw new ApiException('Invalid approver group', 422);
+		throw new ApiException('Invalid group', 422);
 	}
 }

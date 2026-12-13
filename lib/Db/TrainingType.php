@@ -34,6 +34,16 @@ use OCP\AppFramework\Db\Entity;
  * @method void setApproverUsers(?string $v)
  * @method ?string getApproverGroups()
  * @method void setApproverGroups(?string $v)
+ * @method ?string getViewerUsers()
+ * @method void setViewerUsers(?string $v)
+ * @method ?string getViewerGroups()
+ * @method void setViewerGroups(?string $v)
+ * @method ?string getEditorUsers()
+ * @method void setEditorUsers(?string $v)
+ * @method ?string getEditorGroups()
+ * @method void setEditorGroups(?string $v)
+ * @method bool getIsFz()
+ * @method void setIsFz(bool $v)
  */
 class TrainingType extends BaseEntity {
 	protected string $name = '';
@@ -46,6 +56,11 @@ class TrainingType extends BaseEntity {
 	protected bool $active = true;
 	protected ?string $approverUsers = null;
 	protected ?string $approverGroups = null;
+	protected ?string $viewerUsers = null;
+	protected ?string $viewerGroups = null;
+	protected ?string $editorUsers = null;
+	protected ?string $editorGroups = null;
+	protected bool $isFz = false;
 
 	public function __construct() {
 		$this->addType('validityMonths', 'integer');
@@ -54,6 +69,7 @@ class TrainingType extends BaseEntity {
 		$this->addType('requiredForEvent', 'boolean');
 		$this->addType('sort', 'integer');
 		$this->addType('active', 'boolean');
+		$this->addType('isFz', 'boolean');
 	}
 
 	/** @return string[] */
@@ -64,6 +80,26 @@ class TrainingType extends BaseEntity {
 	/** @return string[] */
 	public function approverGroups(): array {
 		return self::decodeIdList($this->approverGroups);
+	}
+
+	/** @return string[] */
+	public function viewerUsers(): array {
+		return self::decodeIdList($this->viewerUsers);
+	}
+
+	/** @return string[] */
+	public function viewerGroups(): array {
+		return self::decodeIdList($this->viewerGroups);
+	}
+
+	/** @return string[] */
+	public function editorUsers(): array {
+		return self::decodeIdList($this->editorUsers);
+	}
+
+	/** @return string[] */
+	public function editorGroups(): array {
+		return self::decodeIdList($this->editorGroups);
 	}
 
 	/** @return string[] */
@@ -82,6 +118,10 @@ class TrainingType extends BaseEntity {
 		$out = parent::jsonSerialize();
 		$out['approver_users'] = $this->approverUsers();
 		$out['approver_groups'] = $this->approverGroups();
+		$out['viewer_users'] = $this->viewerUsers();
+		$out['viewer_groups'] = $this->viewerGroups();
+		$out['editor_users'] = $this->editorUsers();
+		$out['editor_groups'] = $this->editorGroups();
 		return $out;
 	}
 }

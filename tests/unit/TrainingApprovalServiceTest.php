@@ -31,10 +31,14 @@ class TrainingApprovalServiceTest extends TestCase {
 		$this->service = new TrainingApprovalService($this->perm, $this->users, $this->groups);
 	}
 
-	private function type(?string $users, ?string $groups): TrainingType {
+	private function type(array $lists): TrainingType {
 		$t = new TrainingType();
-		$t->setApproverUsers($users);
-		$t->setApproverGroups($groups);
+		$t->setApproverUsers(json_encode($lists['approver_users'] ?? []));
+		$t->setApproverGroups(json_encode($lists['approver_groups'] ?? []));
+		$t->setViewerUsers(json_encode($lists['viewer_users'] ?? []));
+		$t->setViewerGroups(json_encode($lists['viewer_groups'] ?? []));
+		$t->setEditorUsers(json_encode($lists['editor_users'] ?? []));
+		$t->setEditorGroups(json_encode($lists['editor_groups'] ?? []));
 		return $t;
 	}
 
@@ -44,45 +48,83 @@ class TrainingApprovalServiceTest extends TestCase {
 		return $user;
 	}
 
-	public function testUnrestrictedTypeUsesOnlyGlobalApprovalCapability(): void {
-		$this->perm->method('has')->with('training.records.approve', 'u1')->willReturn(true);
+	public function testEmptyAccessListsGrantNobody(): void {
+		$type = $this->type([]);
 		$this->users->expects($this->never())->method('get');
-		$this->assertTrue($this->service->canApproveType($this->type(null, null), 'u1'));
-	}
-
-	public function testDirectUserMustStillHaveGlobalApprovalCapability(): void {
-		$this->perm->method('has')->willReturn(false);
-		$this->users->expects($this->never())->method('get');
-		$this->assertFalse($this->service->canApproveType($this->type('["u1"]', null), 'u1'));
+		$this->assertFalse($this->service->canApproveType($type, 'u1'));
+		$this->assertFalse($this->service->canEditType($type, 'u1'));
+		$this->assertFalse($this->service->canViewType($type, 'u1'));
 	}
 
 	public function testConfiguredDirectUserCanApprove(): void {
-		$this->perm->method('has')->willReturn(true);
 		$this->users->method('get')->with('u1')->willReturn($this->user('u1'));
-		$this->assertTrue($this->service->canApproveType($this->type('["u1"]', null), 'u1'));
+		$this->assertTrue($this->service->canApproveType($this->type(['approver_users' => ['u1']]), 'u1'));
 	}
 
 	public function testConfiguredGroupMemberCanApprove(): void {
-		$this->perm->method('has')->willReturn(true);
 		$user = $this->user('u1');
 		$this->users->method('get')->with('u1')->willReturn($user);
 		$this->groups->method('getUserGroupIds')->with($user)->willReturn(['leiterrunde_kinderschutz']);
-		$this->assertTrue($this->service->canApproveType($this->type(null, '["leiterrunde_kinderschutz"]'), 'u1'));
+		$this->assertTrue($this->service->canApproveType($this->type(['approver_groups' => ['leiterrunde_kinderschutz']]), 'u1'));
 	}
 
-	public function testOtherGlobalApproverCannotApproveRestrictedType(): void {
-		$this->perm->method('has')->willReturn(true);
+	public function testUnlistedUserCannotApprove(): void {
 		$user = $this->user('u2');
 		$this->users->method('get')->with('u2')->willReturn($user);
 		$this->groups->method('getUserGroupIds')->with($user)->willReturn(['other']);
-		$this->assertFalse($this->service->canApproveType($this->type('["u1"]', '["leiterrunde_kinderschutz"]'), 'u2'));
+		$this->assertFalse($this->service->canApproveType($this->type([
+			'approver_users' => ['u1'],
+			'approver_groups' => ['leiterrunde_kinderschutz'],
+		]), 'u2'));
 	}
 
-	public function testMalformedStoredRestrictionFailsClosed(): void {
-		$this->perm->method('has')->willReturn(true);
+	public function testViewerEditorAndApproverRolesAreDistinct(): void {
+		$this->users->method('get')->willReturnCallback(fn (?string $uid) => $uid === null ? null : $this->user($uid));
+		$this->groups->method('getUserGroupIds')->willReturn([]);
+		$type = $this->type([
+			'viewer_users' => ['viewer'],
+			'editor_users' => ['editor'],
+			'approver_users' => ['approver'],
+		]);
+		$this->assertTrue($this->service->canViewType($type, 'viewer'));
+		$this->assertFalse($this->service->canEditType($type, 'viewer'));
+		$this->assertFalse($this->service->canApproveType($type, 'viewer'));
+
+		$this->assertTrue($this->service->canViewType($type, 'editor'));
+		$this->assertTrue($this->service->canEditType($type, 'editor'));
+		$this->assertFalse($this->service->canApproveType($type, 'editor'));
+
+		$this->assertTrue($this->service->canViewType($type, 'approver'));
+		$this->assertFalse($this->service->canEditType($type, 'approver'));
+		$this->assertTrue($this->service->canApproveType($type, 'approver'));
+	}
+
+
+	public function testViewerRecipientsUnionAllAccessRolesWithoutDuplicates(): void {
+		$type = $this->type([
+			'viewer_users' => ['viewer', 'shared'],
+			'editor_users' => ['editor', 'shared'],
+			'approver_users' => ['approver'],
+			'viewer_groups' => ['viewers'],
+			'editor_groups' => ['editors', 'shared-group'],
+			'approver_groups' => ['approvers', 'shared-group'],
+		]);
+		$this->assertSame(
+			['users' => ['viewer', 'shared', 'editor', 'approver'], 'groups' => ['viewers', 'editors', 'shared-group', 'approvers']],
+			$this->service->viewerRecipients($type)
+		);
+		$this->assertSame(
+			['users' => ['approver'], 'groups' => ['approvers', 'shared-group']],
+			$this->service->approverRecipients($type)
+		);
+	}
+
+	public function testMalformedStoredListFailsClosed(): void {
+		$type = $this->type([]);
+		$type->setApproverUsers('{broken');
 		$this->users->method('get')->with('u1')->willReturn($this->user('u1'));
 		$this->groups->method('getUserGroupIds')->willReturn([]);
-		$this->assertFalse($this->service->canApproveType($this->type('{broken', null), 'u1'));
+		$this->assertFalse($this->service->canApproveType($type, 'u1'));
 	}
 
 	public function testNormalizerDeduplicatesAndValidatesUsers(): void {
@@ -103,7 +145,7 @@ class TrainingApprovalServiceTest extends TestCase {
 		$this->service->normalizeGroups(['missing']);
 	}
 
-	public function testApproverListIsBounded(): void {
+	public function testAccessListIsBounded(): void {
 		$this->expectException(ApiException::class);
 		$this->service->normalizeGroups(array_fill(0, TrainingApprovalService::MAX_APPROVERS + 1, 'g'));
 	}

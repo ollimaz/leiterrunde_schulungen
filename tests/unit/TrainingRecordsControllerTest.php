@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\LeiterrundeSchulungen\Tests\Unit;
 
+use OCA\Leiterrunde\Db\Person;
 use OCA\Leiterrunde\Db\PersonMapper;
 use OCA\Leiterrunde\Exception\ForbiddenException;
 use OCA\Leiterrunde\Service\AuditService;
@@ -24,7 +25,9 @@ use OCA\LeiterrundeSchulungen\Db\TrainingType;
 use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
 use OCA\LeiterrundeSchulungen\Service\TrainingApprovalService;
 use OCA\LeiterrundeSchulungen\Service\TrainingSessionService;
+use OCP\Files\File;
 use OCP\IRequest;
+use OCP\IUser;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
@@ -49,6 +52,41 @@ class TrainingRecordsControllerTest extends TestCase {
 		$type = new TrainingType();
 		$type->setName('Kinderschutz');
 		return $type;
+	}
+
+	private function record(int $id, int $personId, int $typeId, string $status = 'pending', string $createdBy = 'submitter'): TrainingRecord {
+		$record = new TrainingRecord();
+		$record->setId($id);
+		$record->setPersonId($personId);
+		$record->setTypeId($typeId);
+		$record->setAttendedDate('2026-01-15');
+		$record->setHours('2');
+		$record->setStatus($status);
+		$record->setCreatedBy($createdBy);
+		$record->setCreatedAt(1234500000);
+		return $record;
+	}
+
+	private function typeWithId(int $id): TrainingType {
+		$type = new TrainingType();
+		$type->setId($id);
+		$type->setName('Type ' . $id);
+		return $type;
+	}
+
+	private function person(int $id): Person {
+		return new class($id) extends Person {
+			public function __construct(private int $personId) {}
+			public function getId(): int { return $this->personId; }
+			public function getFirstName(): string { return 'Ada'; }
+			public function getLastName(): string { return 'Example'; }
+		};
+	}
+
+	private function user(string $uid): IUser {
+		$user = $this->createMock(IUser::class);
+		$user->method('getUID')->willReturn($uid);
+		return $user;
 	}
 
 	/** @param array<string, object> $mocks */
@@ -178,4 +216,174 @@ class TrainingRecordsControllerTest extends TestCase {
 		$this->assertSame(409, $response->getStatus());
 		$this->assertSame('pending', $record->getStatus());
 	}
+
+	public function testIndexContainsOwnAndTypeVisibleRecordsOnly(): void {
+		$ownRecord = $this->record(1, 34, 7);
+		$visible = $this->record(2, 99, 8);
+		$hidden = $this->record(3, 99, 9);
+			$types = [$this->typeWithId(7), $this->typeWithId(8), $this->typeWithId(9)];
+
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('findFiltered')->willReturn([$ownRecord, $visible, $hidden]);
+		$typeMapper = $this->createMock(TrainingTypeMapper::class);
+		$typeMapper->method('findAll')->willReturn($types);
+		$perm = $this->createMock(PermissionService::class);
+		$perm->method('currentPerson')->willReturn($this->person(34));
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->method('canViewType')->willReturnCallback(static fn (TrainingType $type): bool => $type->getId() === 8);
+
+		$response = $this->controller([
+			TrainingRecordMapper::class => $records,
+			TrainingTypeMapper::class => $typeMapper,
+			PermissionService::class => $perm,
+			TrainingApprovalService::class => $approval,
+		])->index();
+
+		$this->assertSame([1, 2], array_column($response->getData(), 'id'));
+	}
+
+	public function testCreateForAnotherPersonRequiresTypeEditorNotLegacySubmitCapability(): void {
+		$type = $this->typeWithId(7);
+		$typeMapper = $this->createMock(TrainingTypeMapper::class);
+		$typeMapper->method('find')->with(7)->willReturn($type);
+		$perm = $this->createMock(PermissionService::class);
+		$perm->method('currentPerson')->willReturn($this->person(34));
+		$perm->method('requireLoggedIn')->willReturn($this->user('editor'));
+		$perm->expects($this->never())->method('require');
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->expects($this->once())->method('requireEditForType')->with($type);
+		$approval->method('canEditType')->willReturn(true);
+			$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('insert')->willReturnCallback(static function (TrainingRecord $record): TrainingRecord {
+			$record->setId(55);
+			return $record;
+		});
+		$persons = $this->createMock(PersonMapper::class);
+		$persons->method('find')->with(99)->willReturn($this->person(99));
+
+		$response = $this->controller([
+			TrainingRecordMapper::class => $records,
+			TrainingTypeMapper::class => $typeMapper,
+			PermissionService::class => $perm,
+			TrainingApprovalService::class => $approval,
+			PersonMapper::class => $persons,
+		])->create(99, 7, '2026-01-15', 2.0);
+
+		$this->assertSame(201, $response->getStatus());
+		$this->assertSame(99, $response->getData()['person_id']);
+	}
+
+	public function testDecidedRecordMutationUsesEditorAcl(): void {
+		$record = $this->record(12, 99, 7, 'approved');
+		$type = $this->typeWithId(7);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('find')->with(12)->willReturn($record);
+		$records->expects($this->once())->method('update')->willReturnArgument(0);
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('find')->with(7)->willReturn($type);
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->expects($this->once())->method('requireEditForType')->with($type);
+		$approval->expects($this->never())->method('requireForType');
+		$request = $this->createMock(IRequest::class);
+		$request->method('getParams')->willReturn([]);
+
+		$response = $this->controller([
+			IRequest::class => $request,
+			TrainingRecordMapper::class => $records,
+			TrainingTypeMapper::class => $types,
+			TrainingApprovalService::class => $approval,
+		])->update(12, null, '2026-02-01');
+
+		$this->assertSame(200, $response->getStatus());
+		$this->assertSame('2026-02-01', $response->getData()['attended_date']);
+	}
+
+	public function testApproverWithoutEditorAclCannotMutateDecidedRecord(): void {
+		$record = $this->record(12, 99, 7, 'approved');
+		$type = $this->typeWithId(7);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('find')->willReturn($record);
+		$records->expects($this->never())->method('update');
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('find')->willReturn($type);
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->method('requireEditForType')->willThrowException(new ForbiddenException('No permission for this training type'));
+
+		$response = $this->controller([
+			TrainingRecordMapper::class => $records,
+			TrainingTypeMapper::class => $types,
+			TrainingApprovalService::class => $approval,
+		])->update(12, null, '2026-02-01');
+
+		$this->assertSame(403, $response->getStatus());
+		$this->assertSame('2026-01-15', $record->getAttendedDate());
+	}
+
+	public function testOwnPendingRecordCanStillBeCorrectedWithoutEditorAcl(): void {
+		$record = $this->record(12, 34, 7, 'pending', 'owner');
+		$type = $this->typeWithId(7);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('find')->willReturn($record);
+		$records->expects($this->once())->method('update')->willReturnArgument(0);
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('find')->willReturn($type);
+		$perm = $this->createMock(PermissionService::class);
+		$perm->method('currentPerson')->willReturn($this->person(34));
+		$perm->method('requireLoggedIn')->willReturn($this->user('owner'));
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->expects($this->never())->method('requireEditForType');
+		$request = $this->createMock(IRequest::class);
+		$request->method('getParams')->willReturn([]);
+
+		$response = $this->controller([
+			IRequest::class => $request,
+			TrainingRecordMapper::class => $records,
+			TrainingTypeMapper::class => $types,
+			PermissionService::class => $perm,
+			TrainingApprovalService::class => $approval,
+		])->update(12, null, '2026-02-01');
+
+		$this->assertSame(200, $response->getStatus());
+		$this->assertSame('2026-02-01', $response->getData()['attended_date']);
+	}
+
+	public function testDestroyRemovesStoredFileWhenDeletingRecord(): void {
+		$record = $this->record(12, 99, 7, 'approved');
+		$record->setFileOwner('owner');
+		$record->setFileId(123);
+		$type = $this->typeWithId(7);
+
+		$file = $this->createMock(File::class);
+		$file->expects($this->once())->method('delete');
+		$files = $this->createMock(DocumentStorageService::class);
+		$files->expects($this->once())->method('get')->with('owner', 123)->willReturn($file);
+
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('find')->with(12)->willReturn($record);
+		$records->expects($this->once())->method('delete')->with($record);
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('find')->with(7)->willReturn($type);
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->expects($this->once())->method('requireEditForType')->with($type);
+		$audit = $this->createMock(AuditService::class);
+		$audit->expects($this->once())->method('diff')
+			->with(
+				'training_record',
+				12,
+				$this->callback(static fn (array $before): bool => $before['file_id'] === 123 && $before['status'] === 'approved'),
+				['_action' => 'deleted'],
+			);
+
+		$response = $this->controller([
+			TrainingRecordMapper::class => $records,
+			TrainingTypeMapper::class => $types,
+			DocumentStorageService::class => $files,
+			TrainingApprovalService::class => $approval,
+			AuditService::class => $audit,
+		])->destroy(12);
+
+		$this->assertSame(200, $response->getStatus());
+		$this->assertSame(['ok' => true], $response->getData());
+	}
+
 }

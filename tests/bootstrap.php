@@ -37,6 +37,10 @@ if (!interface_exists(\Psr\Log\LoggerInterface::class)) {
 	eval('namespace Psr\\Log; interface LoggerInterface { public function error(string $message, array $context = []): void; }');
 }
 
+if (!interface_exists(\OCP\Files\File::class)) {
+	eval('namespace OCP\\Files; interface File { public function delete(); }');
+}
+
 if (!interface_exists(\OCP\IRequest::class)) {
 	eval('namespace OCP; interface IRequest { public function getParams(): array; public function getParam(string $key, $default = null); public function getUploadedFile(string $key); }');
 }

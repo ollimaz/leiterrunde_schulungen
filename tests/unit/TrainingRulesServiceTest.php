@@ -68,6 +68,16 @@ class TrainingRulesServiceTest extends TestCase {
 		$this->assertSame('2026-01-01', $r['attended']);
 	}
 
+	public function testRecordValidityOverrideCanOutliveNewerRecord(): void {
+		$r = $this->rules->typeState([
+			['attended_date' => '2025-01-01', 'validity_months' => 24],
+			['attended_date' => '2026-01-01'],
+		], 1, $this->at(), 60);
+		$this->assertSame('ok', $r['state']);
+		$this->assertSame('2025-01-01', $r['attended']);
+		$this->assertSame('2027-01-01', $r['expires']);
+	}
+
 	public function testHoursMissingWhenNoRecords(): void {
 		$r = $this->rules->hoursState([], 8, 36, $this->at(), 60);
 		$this->assertSame('missing', $r['state']);
@@ -157,17 +167,6 @@ class TrainingRulesServiceTest extends TestCase {
 		$r = $this->rules->hoursState([['attended_date' => '2023-06-01', 'hours' => 8]], 8, 36, $this->at(), 60);
 		$this->assertSame('missing', $r['state']);
 		$this->assertSame([], $r['records']);
-	}
-
-	public function testFzMissing(): void {
-		$this->assertSame('missing', $this->rules->fzState(null, 36, $this->at(), 60)['state']);
-	}
-
-	public function testFzOkWarnFail(): void {
-		$this->assertSame('ok', $this->rules->fzState('2025-01-01', 36, $this->at(), 60)['state']);
-		// issued 2023-06-20 + 36m = 2026-06-20 -> within 60d warn window
-		$this->assertSame('warn', $this->rules->fzState('2023-06-20', 36, $this->at(), 60)['state']);
-		$this->assertSame('fail', $this->rules->fzState('2023-01-01', 36, $this->at(), 60)['state']);
 	}
 
 	public function testOverall(): void {

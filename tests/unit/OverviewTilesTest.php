@@ -22,9 +22,12 @@ class OverviewTilesTest extends TestCase {
 		$status->method('statusMatrix')->willReturn([]);
 		$records = $this->createMock(\OCA\LeiterrundeSchulungen\Db\TrainingRecordMapper::class);
 		$records->method('findFiltered')->willReturn([]);
+		$type = new \OCA\LeiterrundeSchulungen\Db\TrainingType();
+		$type->setId(1);
 		$types = $this->createMock(\OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper::class);
-		$types->method('findAll')->willReturn([]);
+		$types->method('findAll')->willReturn([$type]);
 		$approval = $this->createMock(\OCA\LeiterrundeSchulungen\Service\TrainingApprovalService::class);
+		$approval->method('canApproveType')->willReturn(true);
 		$l = $this->createMock(\OCP\IL10N::class);
 		$l->method('t')->willReturnCallback(fn($s, $p = []) => $p ? vsprintf($s, $p) : $s);
 		$l->method('n')->willReturnCallback(fn($s1, $s2, $n, $p = []) => vsprintf(str_replace('%n', (string)$n, $n === 1 ? $s1 : $s2), $p));

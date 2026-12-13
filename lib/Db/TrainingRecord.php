@@ -22,6 +22,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setAttendedDate(string $v)
  * @method string getHours()
  * @method void setHours(string $v)
+ * @method ?int getValidityMonths()
+ * @method void setValidityMonths(?int $v)
  * @method ?string getTitle()
  * @method void setTitle(?string $v)
  * @method ?string getNotes()
@@ -53,6 +55,7 @@ class TrainingRecord extends BaseEntity {
 	protected int $typeId = 0;
 	protected string $attendedDate = '';
 	protected string $hours = '0';
+	protected ?int $validityMonths = null;
 	protected ?string $title = null;
 	protected ?string $notes = null;
 	protected ?int $organisationId = null;
@@ -70,6 +73,7 @@ class TrainingRecord extends BaseEntity {
 		$this->addType('personId', 'integer');
 		$this->addType('sessionId', 'integer');
 		$this->addType('typeId', 'integer');
+		$this->addType('validityMonths', 'integer');
 		$this->addType('organisationId', 'integer');
 		$this->addType('fileId', 'integer');
 		$this->addType('decidedAt', 'integer');

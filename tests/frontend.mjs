@@ -47,13 +47,9 @@ function textOf(root) {
 	return (root.children || []).map(textOf).join(' ');
 }
 
-const button = (root, label) => nodes(root, n => n.tag === 'button' && textOf(n) === label)[0];
 const buttons = (root, label) => nodes(root, n => n.tag === 'button' && textOf(n) === label);
 
-function setup({ types = [], records = [], persons = [], fz = [], fzConfig = null } = {}) {
-	if (fzConfig === null) {
-		fzConfig = { can_write: true, default_valid_months: 36, required: true, required_for_event: true, approver_users: [], approver_groups: [] };
-	}
+function setup({ types = [], records = [], persons = [], personStatus = null, matrix = [] } = {}) {
 	let app;
 	const messages = [];
 	const listViews = {};
@@ -79,7 +75,7 @@ function setup({ types = [], records = [], persons = [], fz = [], fzConfig = nul
 		personMultiSelect: () => node('multi-picker'),
 		persistForm: () => ({ clear() {} }),
 		combobox: () => node('combobox'),
-		menuButton: (label, items) => node('menu', {}, ...items.map(item => item?.nodeType ? item : node('button', { onclick: item.onclick, danger: item.danger }, item.label))),
+		menuButton: (label, items) => node('menu', {}, ...items.map(item => node('button', { onclick: item.onclick, danger: item.danger }, item.label))),
 		itemCard: ({ title, trailing = null, meta = null, sub = null, actions = null }) => node('card', {}, title, trailing, meta, sub, ...(actions || [])),
 		leadCell: (title, meta = null) => node('td', {}, title, meta),
 		BADGE_LABELS: { ok: 'ok', warn: 'warn', fail: 'fail', missing: 'missing', pending: 'pending', approved: 'approved', rejected: 'rejected' },
@@ -111,10 +107,10 @@ function setup({ types = [], records = [], persons = [], fz = [], fzConfig = nul
 
 	const api = async (path, options = null) => {
 		calls.push({ path, options });
-		if (path === '/training-types') return types;
+		if (path === '/training-types' && !options?.method) return types;
 		if (path === '/training-records') return records;
-		if (path === '/fz') return fz;
-		if (path === '/fz/config' && (!options || !options.method)) return fzConfig;
+		if (path === '/training/status') return matrix;
+		if (path === '/persons/1/training-status') return personStatus;
 		if (path.startsWith('/organisations')) return [];
 		if (options?.method === 'PUT' || options?.method === 'POST') return { id: 99, ...(options.json || {}) };
 		return {};
@@ -138,14 +134,13 @@ const persons = [
 	{ id: 2, first_name: 'Aaron', last_name: 'Zulu' },
 ];
 
-test('navigation separates certificates and types while type configuration is available to either admin capability', () => {
+test('navigation has no separate certificate area; types use the type-write capability', () => {
 	const env = setup();
 	const typesItem = env.app.nav.find(i => i.route === '#/schulungsarten');
-	const fzItem = env.app.nav.find(i => i.route === '#/fz');
 	assert.equal(typesItem.label, 'Training types');
-	assert.deepEqual([...typesItem.cap], ['training.types.write', 'fz.write']);
-	assert.equal(fzItem.label, 'Certificates of conduct');
-	assert.equal(fzItem.cap, 'fz.read');
+	assert.equal(typesItem.cap, 'training.types.write');
+	assert.equal(env.app.nav.some(i => i.route === '#/fz'), false);
+	assert.equal(env.app.routes['#/fz'], undefined);
 });
 
 test('review ordering is pending first, newest training date first, then surname', async () => {
@@ -184,10 +179,10 @@ test('approval actions are only rendered for types the server marks as approvabl
 	assert.equal(buttons(restrictedCard, 'Actions').length, 0);
 });
 
-test('approved records can be reopened only when type approval is available', async () => {
+test('edit and reopen actions follow editor and approver ACLs independently', async () => {
 	const types = [
-		{ id: 1, active: true, name: 'Open type', can_approve: true },
-		{ id: 2, active: true, name: 'Restricted type', can_approve: false },
+		{ id: 1, active: true, name: 'Editable', can_edit: true, can_approve: false },
+		{ id: 2, active: true, name: 'Approvable', can_edit: false, can_approve: true },
 	];
 	const records = [
 		{ id: 1, person_id: 1, type_id: 1, status: 'approved', attended_date: '2026-12-01', created_by: 'other' },
@@ -195,65 +190,30 @@ test('approved records can be reopened only when type approval is available', as
 	];
 	const env = setup({ types, records, persons });
 	await env.render('#/nachweise');
-	const [openCard, restrictedCard] = env.listViews['nachweise-v2'].rendered;
-	assert.equal(buttons(openCard, 'Reopen').length, 1);
-	assert.equal(buttons(restrictedCard, 'Reopen').length, 0);
-	await buttons(openCard, 'Reopen')[0].click();
-	assert.ok(env.calls.some(c => c.path === '/training-records/1/reopen' && c.options?.method === 'POST'));
+	const [editableCard, approvableCard] = env.listViews['nachweise-v2'].rendered;
+	assert.equal(buttons(editableCard, 'Edit').length, 1);
+	assert.equal(buttons(editableCard, 'Reopen').length, 0);
+	assert.equal(buttons(approvableCard, 'Edit').length, 0);
+	assert.equal(buttons(approvableCard, 'Reopen').length, 1);
+	await buttons(approvableCard, 'Reopen')[0].click();
+	assert.ok(env.calls.some(c => c.path === '/training-records/2/reopen' && c.options?.method === 'POST'));
 });
 
-test('types page keeps certificate records separate but loads FZ configuration for certificate writers', async () => {
-	const types = [{ id: 1, active: true, name: 'Type', approver_users: [], approver_groups: [] }];
-	let env = setup({ types });
+test('migrated certificates are managed as normal training types and no FZ API is used', async () => {
+	const types = [{ id: 5, active: true, name: 'Führungszeugnis', is_fz: true, approver_users: [], approver_groups: [], viewer_users: [], viewer_groups: [], editor_users: [], editor_groups: [] }];
+	const env = setup({ types });
 	await env.render('#/schulungsarten', { caps: { 'training.types.write': true } });
-	assert.equal(env.calls.some(c => c.path === '/fz'), false);
-	assert.equal(env.calls.some(c => c.path === '/fz/config'), false);
-	assert.doesNotMatch(textOf(env.view), /Certificate of conduct configuration/);
-
-	env = setup({ types });
-	await env.render('#/schulungsarten', { caps: { 'fz.write': true } });
-	assert.equal(env.calls.some(c => c.path === '/fz'), false);
-	assert.equal(env.calls.some(c => c.path === '/fz/config'), true);
-	assert.match(textOf(env.view), /Certificate of conduct configuration/);
-	assert.ok(buttons(env.view, 'Save').length);
+	assert.match(textOf(env.view), /Führungszeugnis/);
+	assert.equal(env.calls.some(c => c.path === '/fz' || c.path.startsWith('/fz/')), false);
 });
 
-test('FZ configuration form submits approvers, default validity, and requiredness', async () => {
-	const types = [{ id: 1, active: true, name: 'Type', approver_users: [], approver_groups: [] }];
-	const env = setup({
-		types,
-		fzConfig: { can_write: true, default_valid_months: 60, required: true, required_for_event: false, approver_users: ['alice'], approver_groups: ['fz-admins'] },
-	});
-	await env.render('#/schulungsarten', { caps: { 'fz.write': true } });
-	const selects = nodes(env.view, n => n.tag === 'select');
-	selects[0].value = '60';
-	const boxes = nodes(env.view, n => n.tag === 'input' && n.attrs.type === 'checkbox');
-	boxes[0].checked = false;
-	boxes[1].checked = true;
-	await buttons(env.view, 'Save')[0].click();
-	const write = env.calls.find(c => c.path === '/fz/config' && c.options?.method === 'PUT');
-	assert.ok(write);
-	assert.equal(JSON.stringify(write.options.json), JSON.stringify({
-		approver_users: ['alice'],
-		approver_groups: ['fz-admins'],
-		default_valid_months: 60,
-		required: false,
-		required_for_event: true,
-	}));
-});
-
-test('certificates page uses effective write permission from the server configuration', async () => {
-	let env = setup({ fzConfig: { can_write: false, default_valid_months: 36, required: true, required_for_event: true, approver_users: [], approver_groups: [] } });
-	await env.render('#/fz', { caps: { 'fz.read': true, 'fz.write': true } });
-	assert.equal(buttons(env.view, 'Add').length, 0);
-
-	env = setup({ fzConfig: { can_write: true, default_valid_months: 60, required: true, required_for_event: true, approver_users: [], approver_groups: [] } });
-	await env.render('#/fz', { caps: { 'fz.read': true, 'fz.write': true } });
-	assert.equal(buttons(env.view, 'Add').length, 1);
-});
-
-test('type form round-trips approver users and groups', async () => {
-	const types = [{ id: 1, active: true, name: 'Type', min_hours: '0.00', validity_months: 12, sort: 0, approver_users: ['alice'], approver_groups: ['leiterrunde_schulung'] }];
+test('type form round-trips viewer, editor, and approver users and groups', async () => {
+	const types = [{
+		id: 1, active: true, name: 'Type', min_hours: '0.00', validity_months: 12, sort: 0,
+		viewer_users: ['viewer'], viewer_groups: ['viewers'],
+		editor_users: ['editor'], editor_groups: ['editors'],
+		approver_users: ['alice'], approver_groups: ['leiterrunde_schulung'],
+	}];
 	const env = setup({ types });
 	await env.render('#/schulungsarten', { caps: { 'training.types.write': true } });
 	await buttons(env.view, 'Edit')[0].click();
@@ -262,6 +222,64 @@ test('type form round-trips approver users and groups', async () => {
 	await buttons(env.view, 'Save')[0].click();
 	const write = env.calls.find(c => c.path === '/training-types/1' && c.options?.method === 'PUT');
 	assert.ok(write);
+	assert.deepEqual([...write.options.json.viewer_users], ['viewer']);
+	assert.deepEqual([...write.options.json.viewer_groups], ['viewers']);
+	assert.deepEqual([...write.options.json.editor_users], ['editor']);
+	assert.deepEqual([...write.options.json.editor_groups], ['editors']);
 	assert.deepEqual([...write.options.json.approver_users], ['alice']);
 	assert.deepEqual([...write.options.json.approver_groups], ['leiterrunde_schulung']);
+});
+
+test('record creation offers only editable types when submitting for others', async () => {
+	const types = [
+		{ id: 1, active: true, name: 'Editable', can_edit: true },
+		{ id: 2, active: true, name: 'Readonly', can_edit: false },
+	];
+	const env = setup({ types, persons });
+	await env.render('#/nachweis-neu');
+	const select = nodes(env.view, n => n.tag === 'select')[0];
+	assert.deepEqual(select.children.map(o => o.attrs.value), [1]);
+});
+
+test('own record creation still offers all types because approval is a separate step', async () => {
+	const types = [
+		{ id: 1, active: true, name: 'Editable', can_edit: false },
+		{ id: 2, active: true, name: 'Restricted', can_edit: false },
+	];
+	const env = setup({ types, persons });
+	await env.render('#/nachweis-neu', { person: { id: 1 } });
+	const select = nodes(env.view, n => n.tag === 'select')[0];
+	assert.deepEqual(select.children.map(o => o.attrs.value), [1, 2]);
+});
+
+test('overview hides an optional migrated certificate and shows a required one', async () => {
+	const row = fz => ({
+		person: { id: 1, first_name: 'Ada', last_name: 'Example' },
+		types: [], hours: [], overall: 'ok', fz,
+	});
+	let env = setup({ matrix: [row({ required: false, state: 'missing', name: 'Führungszeugnis' })] });
+	await env.render('#/uebersicht', { caps: { 'training.check': true } });
+	assert.doesNotMatch(textOf(env.view), /Führungszeugnis/);
+
+	env = setup({ matrix: [row({ required: true, state: 'ok', expires: '2029-12-10', name: 'Führungszeugnis' })] });
+	await env.render('#/uebersicht', { caps: { 'training.check': true } });
+	assert.match(textOf(env.view), /Führungszeugnis/);
+});
+
+test('optional certificate status is hidden; required certificate uses the migrated type name and record details', async () => {
+	let env = setup({
+		personStatus: { types: [], hours: [], fz: { required: false, state: 'missing', name: 'Führungszeugnis' }, overall: 'ok' },
+	});
+	await env.render('#/mein', { person: { id: 1 } });
+	assert.doesNotMatch(textOf(env.view), /Führungszeugnis/);
+
+	env = setup({
+		personStatus: {
+			types: [], hours: [], overall: 'ok',
+			fz: { required: true, state: 'ok', expires: '2029-12-10', name: 'Führungszeugnis', records: [{ title: 'Führungszeugnis', attended_date: '2026-12-10', hours: 0, expires: '2029-12-10' }] },
+		},
+	});
+	await env.render('#/mein', { person: { id: 1 } });
+	assert.match(textOf(env.view), /Führungszeugnis/);
+	assert.match(textOf(env.view), /2029-12-10/);
 });

@@ -20,6 +20,7 @@ use OCA\LeiterrundeSchulungen\Db\TrainingSession;
 use OCA\LeiterrundeSchulungen\Db\TrainingSessionMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingType;
 use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
+use OCA\LeiterrundeSchulungen\Service\TrainingApprovalService;
 use OCA\LeiterrundeSchulungen\Service\TrainingSessionService;
 use OCP\IDBConnection;
 use OCP\IUser;
@@ -35,6 +36,7 @@ class TrainingSessionServiceTest extends TestCase {
 	private TrainingOrganisationMapper $orgs;
 	private IDBConnection $db;
 	private AuditService $audit;
+	private TrainingApprovalService $approval;
 	private TrainingSessionService $service;
 
 	protected function setUp(): void {
@@ -49,8 +51,9 @@ class TrainingSessionServiceTest extends TestCase {
 		$this->orgs = $this->createMock(TrainingOrganisationMapper::class);
 		$this->db = $this->createMock(IDBConnection::class);
 		$this->audit = $this->createMock(AuditService::class);
+		$this->approval = $this->createMock(TrainingApprovalService::class);
 		$this->service = new TrainingSessionService($this->perm, $this->sessions, $this->records,
-			$this->types, $this->persons, $this->orgs, $this->db, $this->audit);
+			$this->types, $this->persons, $this->orgs, $this->db, $this->audit, $this->approval);
 	}
 
 	public function testValidationNormalizesSharedFields(): void {
@@ -84,8 +87,9 @@ class TrainingSessionServiceTest extends TestCase {
 	}
 
 	public function testUnauthorizedCreateStopsBeforeDatabaseAccess(): void {
-		$this->perm->expects($this->once())->method('require')->with('training.records.submitOther')->willThrowException(new ApiException('No permission', 403));
-		$this->types->expects($this->never())->method('find');
+		$type = $this->typeEntity();
+		$this->types->method('find')->willReturn($type);
+		$this->approval->expects($this->once())->method('requireEditForType')->with($type)->willThrowException(new ApiException('No permission', 403));
 		$this->db->expects($this->never())->method('beginTransaction');
 		$this->expectException(ApiException::class);
 		$this->service->create(1, '2026-11-01', 2, 'Training', [1], null);
@@ -130,17 +134,21 @@ class TrainingSessionServiceTest extends TestCase {
 		$this->service->create(1, '2026-11-01', 2, 'Training', [1, 2], null);
 	}
 
-	public function testSessionDetailsCannotExposeAnotherCreatorsParticipants(): void {
-		$this->perm->method('has')->willReturn(false);
+	public function testSessionDetailsHiddenWithoutTypeViewAccess(): void {
 		$this->sessions->method('find')->willReturn($this->session('other'));
+		$type = $this->typeEntity();
+		$this->types->method('find')->with(1)->willReturn($type);
+		$this->approval->method('canViewType')->with($type)->willReturn(false);
 		$this->records->expects($this->never())->method('findForSession');
 		$this->expectException(ApiException::class);
 		$this->service->show(10);
 	}
 
-	public function testSessionListScopedToCreatorWithoutReadAll(): void {
-		$this->perm->method('has')->willReturn(false);
-		$this->sessions->expects($this->once())->method('findRecent')->with('trainer')->willReturn([]);
+	public function testSessionListFilteredByTypeViewAccess(): void {
+		$type = $this->typeEntity();
+		$this->types->method('findAll')->willReturn([$type]);
+		$this->sessions->expects($this->once())->method('findRecent')->with()->willReturn([$this->session()]);
+		$this->approval->method('canViewType')->with($type)->willReturn(false);
 		$this->assertSame([], $this->service->index());
 	}
 
@@ -150,10 +158,16 @@ class TrainingSessionServiceTest extends TestCase {
 	}
 
 	private function activeType(): void {
-		$this->types->method('find')->willReturn(new class extends TrainingType {
+		$this->types->method('find')->willReturn($this->typeEntity());
+		$this->approval->method('requireEditForType');
+	}
+
+	private function typeEntity(): TrainingType {
+		return new class extends TrainingType {
 			public function __construct() {}
+			public function getId(): int { return 1; }
 			public function getActive(): bool { return true; }
-		});
+		};
 	}
 
 	private function session(string $creator = 'trainer'): TrainingSession {
@@ -161,6 +175,7 @@ class TrainingSessionServiceTest extends TestCase {
 			public function __construct(private string $creator) {}
 			public function getId(): int { return 10; }
 			public function getCreatedBy(): string { return $this->creator; }
+			public function getTypeId(): int { return 1; }
 			public function jsonSerialize(): array { return ['id' => 10]; }
 		};
 	}

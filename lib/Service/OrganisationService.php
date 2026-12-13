@@ -50,9 +50,8 @@ class OrganisationService {
 	/** @return array{org: TrainingOrganisation, created: bool} */
 	public function createOrGet(string $name): array {
 		if (!$this->perm->has('training.records.submitOwn')
-			&& !$this->perm->has('training.records.submitOther')
 			&& !$this->perm->has('training.types.write')) {
-			$this->perm->require('training.records.submitOther');
+			$this->perm->require('training.records.submitOwn');
 		}
 		$uid = $this->perm->requireLoggedIn()->getUID();
 		[$name, $nameLc] = self::normalize($name);

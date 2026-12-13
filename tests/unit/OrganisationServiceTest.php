@@ -119,7 +119,7 @@ class OrganisationServiceTest extends TestCase {
 
 	public function testCreateRequiresSubmitPermission(): void {
 		$this->perm->method('has')->willReturn(false);
-		$this->perm->expects($this->once())->method('require')->with('training.records.submitOther')
+		$this->perm->expects($this->once())->method('require')->with('training.records.submitOwn')
 			->willThrowException(new ForbiddenException('No permission'));
 		$this->orgs->expects($this->never())->method('create');
 		$this->expectException(ForbiddenException::class);

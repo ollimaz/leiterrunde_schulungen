@@ -9,12 +9,12 @@ leader team.
 
 ## Features
 
-- **Training types** — configurable training types with validity rules, seeded on install; optional per-type approver users/groups restrict who may decide records of that type (the general approval permission is still required)
-- **Training records** — per-person records with file attachments (stored via the core document storage), approval/rejection workflow, reopening of decided records for another review, and status overview
-- **Certificates of conduct (FZ)** — issue and expiry tracking in a separate certificates view, locked to the `fz` role (`fz.read`/`fz.write` are not editable and invisible even to Nextcloud admins). FZ configuration is available in the training-types administration view: optional approver users/groups restrict who may add, edit, or delete certificates (the general `fz.write` permission is still required), plus the default validity and whether FZ is required generally or for events. The editable `fz.expiry.read` capability (default roles: `fz`, `vorstand`, `schulung`) exposes only the status and expiry date
+- **Training types** — configurable training types with validity rules, hour requirements, type hierarchy, required flags, and per-type access control. Viewer, editor, and approver users/groups can be configured independently; empty lists grant no cross-person access, while people can always see and correct their own pending records. Editors and approvers implicitly receive the view access needed for their work.
+- **Training records** — per-person records with file attachments (stored via the core document storage), approval/rejection workflow, reopening of decided records for another review, per-record validity overrides for editors, and status overview
+- **Certificates of conduct (FZ)** — managed as a training type instead of a separate subsystem. Existing FZ entries are migrated to approved records of the migrated “Führungszeugnis” type, preserving notes and their 36/60-month validity as per-record overrides. Its viewer/editor/approver lists are empty after migration until configured in the training-types administration view.
 - **Supervisor check** — `betreuerCheck` shows at a glance whether a person may supervise
 - **Rules** — configurable validity/expiry rules in the admin settings
-- **Reminders** — `TrainingCheckJob` background job notifies about expiring trainings and certificates
+- **Reminders** — `TrainingCheckJob` background job notifies about expiring trainings and certificates; notifications go to users/groups authorized for the affected type, not to broad legacy roles
 - **Dashboard widget** — personal training status on the Nextcloud dashboard
 
 ## Requirements
@@ -38,10 +38,10 @@ app (session + `requesttoken`, or HTTP Basic + `OCS-APIRequest: true`).
 
 | Verb | Paths |
 |---|---|
-| GET | `/training-types`, `/training-types/approver-options`, `/training/status`, `/training/check`, `/persons/{id}/training-status`, `/training-records`, `/training-records/{id}`, `/training-records/{id}/file`, `/fz`, `/fz/config`, `/fz/approver-options`, `/settings` |
-| POST | `/training-types`, `/training-records`, `/training-records/{id}/approve`, `/training-records/{id}/reject`, `/training-records/{id}/reopen`, `/fz` |
-| PUT | `/training-types/{id}`, `/fz/{id}`, `/fz/config`, `/settings` |
-| DELETE | `/training-types/{id}`, `/training-records/{id}`, `/fz/{id}` |
+| GET | `/training-types`, `/training-types/approver-options`, `/training/status`, `/training/check`, `/persons/{id}/training-status`, `/training-sessions`, `/training-sessions/{id}`, `/training-records`, `/training-records/{id}`, `/training-records/{id}/file`, `/organisations`, `/settings` |
+| POST | `/training-types`, `/training-sessions`, `/training-records`, `/training-records/{id}/approve`, `/training-records/{id}/reject`, `/training-records/{id}/reopen`, `/training-records/{id}/file`, `/organisations` |
+| PUT | `/training-types/{id}`, `/training-records/{id}`, `/organisations/{id}`, `/settings` |
+| DELETE | `/training-types/{id}`, `/training-records/{id}`, `/training-records/{id}/file`, `/organisations/{id}` |
 
 ## Localization
 
@@ -54,7 +54,10 @@ from the core app.
 ## Development
 
 ```bash
-cd tests && phpunit -c phpunit.xml
+node --check js/main.mjs
+node --test tests/frontend.mjs
+# in the Nextcloud Docker dev environment:
+docker compose exec -T nextcloud phpunit -c /var/www/html/apps-extra/leiterrunde_schulungen/tests/phpunit.xml
 ```
 
 ## License

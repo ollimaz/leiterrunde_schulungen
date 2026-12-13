@@ -14,11 +14,11 @@
 
 Training and certificate management:
 
-• Training types with validity periods, hour credits, required flags and type-specific approver restrictions
+• Training types with validity periods, hour credits, required flags and per-type viewer/editor/approver access lists
 • Training records per person with certificate file upload and approve/reject workflow
 • Group training sessions that create records for all attendees
 • Organisations (organizing body) with typo-tolerant suggestions and an admin list
-• Certificates of conduct (Führungszeugnisse) with issue date and validity tracking
+• Certificates of conduct (Führungszeugnisse) as migration-backed training records with per-record validity
 • Automatic status checks and expiry reminders via background job
 • Per-person training status overview used across the suite
 

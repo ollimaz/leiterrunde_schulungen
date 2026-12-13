@@ -17,6 +17,7 @@ use OCA\LeiterrundeSchulungen\Db\TrainingOrganisationMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
 use OCA\LeiterrundeSchulungen\Service\TrainingApprovalService;
 use OCA\Leiterrunde\Exception\ApiException;
+use OCA\Leiterrunde\Exception\ForbiddenException;
 use OCA\Leiterrunde\Service\AuditService;
 use OCA\Leiterrunde\Service\DocumentStorageService;
 use OCA\Leiterrunde\Service\NotificationService;
@@ -74,15 +75,18 @@ class TrainingRecordsController extends ApiController {
 	public function index(?int $person_id = null, ?int $type_id = null, ?string $status = null): JSONResponse {
 		return $this->wrap(function () use ($person_id, $type_id, $status) {
 			$own = $this->perm->currentPerson();
-			if ($this->perm->has('training.records.readAll')) {
-				return array_map(static fn ($r) => $r->jsonSerialize(), $this->mapper->findFiltered($person_id, $type_id, $status));
+			$types = [];
+			foreach ($this->typeMapper->findAll() as $type) {
+				$types[$type->getId()] = $type;
 			}
-			// ohne readAll: nur eigene Nachweise
-			$this->perm->require('training.records.submitOwn');
-			if ($own === null) {
-				return [];
-			}
-			return array_map(static fn ($r) => $r->jsonSerialize(), $this->mapper->findFiltered($own->getId(), $type_id, $status));
+			return array_values(array_map(
+				static fn ($r) => $r->jsonSerialize(),
+				array_filter(
+					$this->mapper->findFiltered($person_id, $type_id, $status),
+					fn ($r) => ($own !== null && $own->getId() === $r->getPersonId())
+						|| (isset($types[$r->getTypeId()]) && $this->approval->canViewType($types[$r->getTypeId()]))
+				)
+			));
 		});
 	}
 
@@ -102,20 +106,21 @@ class TrainingRecordsController extends ApiController {
 		int $type_id,
 		string $attended_date,
 		?float $hours = null,
+		?int $validity_months = null,
 		?string $title = null,
 		?string $notes = null,
 		?int $organisation_id = null,
 	): JSONResponse {
-		return $this->wrap(function () use ($person_id, $type_id, $attended_date, $hours, $title, $notes, $organisation_id) {
+		return $this->wrap(function () use ($person_id, $type_id, $attended_date, $hours, $validity_months, $title, $notes, $organisation_id) {
 			$own = $this->perm->currentPerson();
 			$isOwn = $own !== null && $own->getId() === $person_id;
+			$type = $this->typeMapper->find($type_id);
 			if ($isOwn) {
 				$this->perm->require('training.records.submitOwn');
 			} else {
-				$this->perm->require('training.records.submitOther');
+				$this->approval->requireEditForType($type);
 			}
 			$this->personMapper->find($person_id);
-			$type = $this->typeMapper->find($type_id);
 			$d = \DateTimeImmutable::createFromFormat('!Y-m-d', $attended_date);
 			if ($d === false) {
 				throw new ApiException('Invalid date (YYYY-MM-DD)', 422);
@@ -123,12 +128,18 @@ class TrainingRecordsController extends ApiController {
 			if ($hours !== null && (!is_finite($hours) || $hours < 0 || $hours > 9999.99)) {
 				throw new ApiException('Invalid hours', 422);
 			}
+			if ($validity_months !== null && ($validity_months < 1 || $validity_months > 1200)) {
+				throw new ApiException('Invalid validity override', 422);
+			}
 			$user = $this->perm->requireLoggedIn();
 			$r = new TrainingRecord();
 			$r->setPersonId($person_id);
 			$r->setTypeId($type_id);
 			$r->setAttendedDate($d->format('Y-m-d'));
 			$r->setHours(number_format((float)($hours ?? 0), 2, '.', ''));
+			if ($validity_months !== null && $this->approval->canEditType($type)) {
+				$r->setValidityMonths($validity_months);
+			}
 			$r->setTitle($title);
 			$r->setNotes($notes);
 			if ($organisation_id !== null) {
@@ -150,13 +161,15 @@ class TrainingRecordsController extends ApiController {
 			$r = $this->mapper->insert($r);
 			$this->audit->diff('training_record', $r->getId(), null, ['_action' => 'created']);
 			if ($isOwn) {
+				$recipients = $this->approval->approverRecipients($type);
 				$this->notifications->notifyState(
 					'record_submitted',
 					['person_id' => $person_id, 'first_name' => $own->getFirstName(), 'last_name' => $own->getLastName()],
-					$this->settings->notifyGroups('training'),
+					$recipients['groups'],
 					null,
 					'New training record',
 					"Hello,\n\n{$own->getFirstName()} {$own->getLastName()} submitted a record („{$type->getName()}“).\n",
+					$recipients['users'],
 				);
 			}
 			return new JSONResponse($r->jsonSerialize(), Http::STATUS_CREATED);
@@ -220,19 +233,20 @@ class TrainingRecordsController extends ApiController {
 		?int $type_id = null,
 		?string $attended_date = null,
 		?float $hours = null,
+		?int $validity_months = null,
 		?string $title = null,
 		?string $notes = null,
 		?int $organisation_id = null,
 	): JSONResponse {
-		return $this->wrap(function () use ($id, $type_id, $attended_date, $hours, $title, $notes, $organisation_id) {
+		return $this->wrap(function () use ($id, $type_id, $attended_date, $hours, $validity_months, $title, $notes, $organisation_id) {
 			$r = $this->mapper->find($id);
 			$this->assertCanMutate($r);
 			\OCA\LeiterrundeSchulungen\Service\TrainingSessionService::assertRecordFields($r, $type_id, $attended_date, $hours, $title);
 			$before = $r->jsonSerialize();
 			if ($type_id !== null) {
 				$targetType = $this->typeMapper->find($type_id);
-				if ($type_id !== $r->getTypeId() && !$this->isOwnPendingRecord($r) && !$this->ownsSessionRecord($r)) {
-					$this->approval->requireForType($targetType);
+				if ($type_id !== $r->getTypeId() && !$this->isOwnPendingRecord($r)) {
+					$this->approval->requireEditForType($targetType);
 				}
 				$r->setTypeId($type_id);
 			}
@@ -248,6 +262,13 @@ class TrainingRecordsController extends ApiController {
 					throw new ApiException('Invalid hours', 422);
 				}
 				$r->setHours(number_format((float)$hours, 2, '.', ''));
+			}
+			if (array_key_exists('validity_months', $this->request->getParams())) {
+				if ($validity_months !== null && ($validity_months < 1 || $validity_months > 1200)) {
+					throw new ApiException('Invalid validity override', 422);
+				}
+				$this->approval->requireEditForType($this->typeMapper->find($r->getTypeId()));
+				$r->setValidityMonths($validity_months);
 			}
 			if ($title !== null) {
 				$r->setTitle($title);
@@ -273,8 +294,10 @@ class TrainingRecordsController extends ApiController {
 		return $this->wrap(function () use ($id) {
 			$r = $this->mapper->find($id);
 			$this->assertCanMutate($r);
+			$before = $r->jsonSerialize();
 			$this->mapper->delete($r);
-			$this->audit->diff('training_record', $id, null, ['_action' => 'deleted']);
+			$this->removeStoredFile($r);
+			$this->audit->diff('training_record', $id, $before, ['_action' => 'deleted']);
 			return ['ok' => true];
 		});
 	}
@@ -294,6 +317,8 @@ class TrainingRecordsController extends ApiController {
 			$res->addHeader('Content-Disposition', "inline; filename*=UTF-8''" . rawurlencode($r->getFileName() ?? 'nachweis'));
 			$res->addHeader('X-Content-Type-Options', 'nosniff');
 			return $res;
+		} catch (ForbiddenException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_FORBIDDEN);
 		} catch (\OCA\Leiterrunde\Exception\ApiException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], $e->getStatus());
 		} catch (\OCP\AppFramework\Db\DoesNotExistException) {
@@ -343,13 +368,10 @@ class TrainingRecordsController extends ApiController {
 	}
 
 	private function assertCanMutate(TrainingRecord $r): void {
-		if ($r->getStatus() === 'pending' && $this->ownsSessionRecord($r)) {
-			return;
-		}
 		if ($this->isOwnPendingRecord($r)) {
 			return;
 		}
-		$this->assertCanDecide($r);
+		$this->approval->requireEditForType($this->typeMapper->find($r->getTypeId()));
 	}
 
 	private function isOwnPendingRecord(TrainingRecord $r): bool {
@@ -361,11 +383,6 @@ class TrainingRecordsController extends ApiController {
 
 	private function assertCanDecide(TrainingRecord $r): void {
 		$this->approval->requireForType($this->typeMapper->find($r->getTypeId()));
-	}
-
-	private function ownsSessionRecord(TrainingRecord $r): bool {
-		return $r->getSessionId() !== null && $this->perm->has('training.records.submitOther')
-			&& $r->getCreatedBy() === $this->perm->requireLoggedIn()->getUID();
 	}
 
 	private function removeStoredFile(TrainingRecord $r): void {
@@ -383,9 +400,10 @@ class TrainingRecordsController extends ApiController {
 	}
 
 	private function assertCanView(TrainingRecord $r): void {
-		if ($this->ownsSessionRecord($r)) {
+		$own = $this->perm->currentPerson();
+		if ($own !== null && $own->getId() === $r->getPersonId()) {
 			return;
 		}
-		$this->perm->assertRecordView($r->getPersonId(), 'training.records.readAll');
+		$this->approval->requireViewForType($this->typeMapper->find($r->getTypeId()));
 	}
 }

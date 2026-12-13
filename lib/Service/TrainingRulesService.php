@@ -25,32 +25,40 @@ class TrainingRulesService {
 	 * @return array{state: string, attended: ?string, expires: ?string}
 	 */
 	public function typeState(array $records, int $validityMonths, \DateTimeImmutable $at, int $warnDays): array {
-		$latest = null;
+		$best = null;
+		$bestExpires = null;
 		foreach ($records as $r) {
 			$d = $this->parseDate($r['attended_date'] ?? '');
 			if ($d === null || $d > $at) {
 				continue;
 			}
-			if ($latest === null || $d > $latest) {
-				$latest = $d;
+			$recordValidity = $r['validity_months'] ?? null;
+			$effectiveValidity = is_int($recordValidity) ? $recordValidity : $validityMonths;
+			$expires = $effectiveValidity === 0 ? null : $d->modify('+' . $effectiveValidity . ' months');
+			if ($best === null
+				|| ($bestExpires !== null && $expires === null)
+				|| ($bestExpires !== null && $expires !== null && $expires > $bestExpires)
+				|| ($bestExpires === null && $expires === null && $d > $best)
+				|| ($bestExpires !== null && $expires !== null && $expires == $bestExpires && $d > $best)) {
+				$best = $d;
+				$bestExpires = $expires;
 			}
 		}
-		if ($latest === null) {
+		if ($best === null) {
 			return ['state' => self::STATE_MISSING, 'attended' => null, 'expires' => null];
 		}
-		if ($validityMonths === 0) {
-			return ['state' => self::STATE_OK, 'attended' => $latest->format('Y-m-d'), 'expires' => null];
+		if ($bestExpires === null) {
+			return ['state' => self::STATE_OK, 'attended' => $best->format('Y-m-d'), 'expires' => null];
 		}
-		$expires = $latest->modify('+' . $validityMonths . ' months');
 		$warnAt = $at->modify('+' . $warnDays . ' days');
-		if ($expires < $at) {
+		if ($bestExpires < $at) {
 			$state = self::STATE_FAIL;
-		} elseif ($expires <= $warnAt) {
+		} elseif ($bestExpires <= $warnAt) {
 			$state = self::STATE_WARN;
 		} else {
 			$state = self::STATE_OK;
 		}
-		return ['state' => $state, 'attended' => $latest->format('Y-m-d'), 'expires' => $expires->format('Y-m-d')];
+		return ['state' => $state, 'attended' => $best->format('Y-m-d'), 'expires' => $bestExpires->format('Y-m-d')];
 	}
 
 	/**
@@ -148,27 +156,6 @@ class TrainingRulesService {
 			'window_months' => $windowMonths,
 			...$details,
 		];
-	}
-
-	/**
-	 * @param ?string $issuedAt 'Y-m-d' of latest FZ issued <= $at (null if none)
-	 * @return array{state: string, issued: ?string, expires: ?string}
-	 */
-	public function fzState(?string $issuedAt, int $validMonths, \DateTimeImmutable $at, int $warnDays): array {
-		$issued = $this->parseDate($issuedAt ?? '');
-		if ($issued === null || $issued > $at) {
-			return ['state' => self::STATE_MISSING, 'issued' => null, 'expires' => null];
-		}
-		$expires = $issued->modify('+' . $validMonths . ' months');
-		$warnAt = $at->modify('+' . $warnDays . ' days');
-		if ($expires < $at) {
-			$state = self::STATE_FAIL;
-		} elseif ($expires <= $warnAt) {
-			$state = self::STATE_WARN;
-		} else {
-			$state = self::STATE_OK;
-		}
-		return ['state' => $state, 'issued' => $issued->format('Y-m-d'), 'expires' => $expires->format('Y-m-d')];
 	}
 
 	/**

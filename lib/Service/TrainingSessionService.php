@@ -29,26 +29,27 @@ class TrainingSessionService {
 		private TrainingOrganisationMapper $orgs,
 		private IDBConnection $db,
 		private AuditService $audit,
+		private TrainingApprovalService $approval,
 	) {
 	}
 
 	public function index(): array {
-		$uid = $this->perm->requireLoggedIn()->getUID();
-		if (!$this->perm->has('training.records.readAll')) {
-			$this->perm->require('training.records.submitOther');
+		$types = [];
+		foreach ($this->types->findAll() as $type) {
+			$types[$type->getId()] = $type;
 		}
-		return array_map(static fn ($s) => $s->jsonSerialize(), $this->sessions->findRecent(
-			$this->perm->has('training.records.readAll') ? null : $uid
+		return array_values(array_map(
+			static fn ($s) => $s->jsonSerialize(),
+			array_filter(
+				$this->sessions->findRecent(),
+				fn ($s) => isset($types[$s->getTypeId()]) && $this->approval->canViewType($types[$s->getTypeId()])
+			)
 		));
 	}
 
 	public function show(int $id): array {
-		$uid = $this->perm->requireLoggedIn()->getUID();
-		if (!$this->perm->has('training.records.readAll')) {
-			$this->perm->require('training.records.submitOther');
-		}
 		$session = $this->sessions->find($id);
-		if (!$this->perm->has('training.records.readAll') && $session->getCreatedBy() !== $uid) {
+		if (!$this->approval->canViewType($this->types->find($session->getTypeId()))) {
 			throw new ApiException('Not found', 404);
 		}
 		return $session->jsonSerialize() + ['records' => array_map(
@@ -57,11 +58,11 @@ class TrainingSessionService {
 	}
 
 	public function create(int $typeId, string $date, float $hours, string $title, array $personIds, ?string $notes, ?int $organisationId = null): array {
-		$this->perm->require('training.records.submitOther');
 		$uid = $this->perm->requireLoggedIn()->getUID();
 		$data = self::validate($typeId, $date, $hours, $title, $personIds, $notes);
 		$data['organisation_id'] = $organisationId;
 		$type = $this->types->find($typeId);
+		$this->approval->requireEditForType($type);
 		if (!$type->getActive()) {
 			throw new ApiException('Training type is inactive', 422);
 		}

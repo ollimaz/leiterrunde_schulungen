@@ -29,6 +29,10 @@ class TrainingTypesControllerTest extends TestCase {
 		$type->setName('Kinderschutz');
 		$type->setApproverUsers('["alice"]');
 		$type->setApproverGroups('["leitende"]');
+		$type->setViewerUsers('["bob"]');
+		$type->setViewerGroups('["vorstand"]');
+		$type->setEditorUsers('["carol"]');
+		$type->setEditorGroups('["schulung"]');
 		return $type;
 	}
 
@@ -54,6 +58,8 @@ class TrainingTypesControllerTest extends TestCase {
 		$types = $this->createMock(TrainingTypeMapper::class);
 		$types->method('findAll')->willReturn([$type]);
 		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->method('canViewType')->with($type)->willReturn(true);
+		$approval->method('canEditType')->with($type)->willReturn(false);
 		$approval->method('canApproveType')->with($type)->willReturn(true);
 
 		$response = $this->controller($perm, $types, $approval)->index();
@@ -61,16 +67,23 @@ class TrainingTypesControllerTest extends TestCase {
 		return $response->getData();
 	}
 
-	public function testTypeIndexRedactsApproverPrincipalsForNonManagers(): void {
+	public function testTypeIndexRedactsAccessPrincipalsForNonManagers(): void {
 		$rows = $this->indexResponse(false);
+		$this->assertTrue($rows[0]['can_view']);
+		$this->assertFalse($rows[0]['can_edit']);
 		$this->assertTrue($rows[0]['can_approve']);
-		$this->assertArrayNotHasKey('approver_users', $rows[0]);
-		$this->assertArrayNotHasKey('approver_groups', $rows[0]);
+		foreach (['approver_users', 'approver_groups', 'viewer_users', 'viewer_groups', 'editor_users', 'editor_groups'] as $key) {
+			$this->assertArrayNotHasKey($key, $rows[0]);
+		}
 	}
 
-	public function testTypeIndexKeepsApproverPrincipalsForTypeManagers(): void {
+	public function testTypeIndexKeepsAccessPrincipalsForTypeManagers(): void {
 		$rows = $this->indexResponse(true);
 		$this->assertSame(['alice'], $rows[0]['approver_users']);
 		$this->assertSame(['leitende'], $rows[0]['approver_groups']);
+		$this->assertSame(['bob'], $rows[0]['viewer_users']);
+		$this->assertSame(['vorstand'], $rows[0]['viewer_groups']);
+		$this->assertSame(['carol'], $rows[0]['editor_users']);
+		$this->assertSame(['schulung'], $rows[0]['editor_groups']);
 	}
 }

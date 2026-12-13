@@ -11,6 +11,8 @@ namespace OCA\LeiterrundeSchulungen\Dashboard;
 
 use OCA\LeiterrundeSchulungen\AppInfo\Application;
 use OCA\LeiterrundeSchulungen\Module\SchulungenModule;
+use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
+use OCA\LeiterrundeSchulungen\Service\TrainingApprovalService;
 use OCA\Leiterrunde\Service\PermissionService;
 use OCP\Dashboard\IAPIWidgetV2;
 use OCP\Dashboard\IConditionalWidget;
@@ -29,6 +31,8 @@ class NachweiseWidget implements IAPIWidgetV2, IConditionalWidget, IIconWidget, 
 		private IUserManager $userManager,
 		private PermissionService $perm,
 		private \OCA\LeiterrundeSchulungen\Module\SchulungenModule $module,
+		private TrainingTypeMapper $typeMapper,
+		private TrainingApprovalService $approval,
 	) {
 	}
 
@@ -41,7 +45,15 @@ class NachweiseWidget implements IAPIWidgetV2, IConditionalWidget, IIconWidget, 
 	public function load(): void {}
 	public function isEnabled(): bool {
 		$uid = $this->userSession->getUser()?->getUID();
-		return $uid !== null && ($this->perm->has('training.records.approve', $uid));
+		if ($uid === null) {
+			return false;
+		}
+		foreach ($this->typeMapper->findAll() as $type) {
+			if ($this->approval->canApproveType($type, $uid)) {
+				return true;
+			}
+		}
+		return false;
 	}
 	public function getItemsV2(string $userId, ?string $since = null, int $limit = 7): WidgetItems {
 		$user = $this->userManager->get($userId);

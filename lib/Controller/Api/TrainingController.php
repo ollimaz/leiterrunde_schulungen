@@ -37,8 +37,7 @@ class TrainingController extends ApiController {
 	public function status(): JSONResponse {
 		return $this->wrap(function () {
 			$this->perm->require('training.check');
-			$fzExpiry = $this->perm->has('fz.read') || $this->perm->has('fz.expiry.read');
-			return $this->statusService->statusMatrix(new \DateTimeImmutable('today'), $fzExpiry);
+			return $this->statusService->statusMatrix(new \DateTimeImmutable('today'));
 		});
 	}
 
@@ -54,7 +53,7 @@ class TrainingController extends ApiController {
 			if ($at === false) {
 				throw new ApiException('Invalid date', 400);
 			}
-			return $this->statusService->betreuerCheck($person, $at, $this->perm->has('fz.read'));
+			return $this->statusService->betreuerCheck($person, $at, false);
 		});
 	}
 
@@ -68,10 +67,7 @@ class TrainingController extends ApiController {
 				$this->perm->require('training.check');
 			}
 			$today = new \DateTimeImmutable('today');
-			$status = $this->statusService->personStatus($person, $today);
-			$status['fz'] = $this->statusService->fzForViewer($person, $today, $own,
-				$this->perm->has('fz.read'), $this->perm->has('fz.expiry.read'));
-			return $status;
+			return $this->statusService->personStatus($person, $today);
 		});
 	}
 }
