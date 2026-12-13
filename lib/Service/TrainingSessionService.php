@@ -78,10 +78,10 @@ class TrainingSessionService {
 			$records = [];
 			foreach ($personIds as $personId) {
 				$record = $this->records->createForSession($session, $personId, $uid);
-				$this->audit->diff('training_record', $record->getId(), null, ['_action' => 'created', 'session_id' => $session->getId()]);
+				$this->audit->diff('training_record', $record->getId(), null, ['_action' => 'created'] + $record->jsonSerialize());
 				$records[] = $record->jsonSerialize();
 			}
-			$this->audit->diff('training_session', $session->getId(), null, ['_action' => 'created']);
+			$this->audit->diff('training_session', $session->getId(), null, ['_action' => 'created'] + $session->jsonSerialize());
 			$this->db->commit();
 		} catch (\Throwable $e) {
 			$this->db->rollBack();

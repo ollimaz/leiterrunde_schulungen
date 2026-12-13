@@ -159,7 +159,7 @@ class TrainingRecordsController extends ApiController {
 				$r->setFileName($stored['file_name']);
 			}
 			$r = $this->mapper->insert($r);
-			$this->audit->diff('training_record', $r->getId(), null, ['_action' => 'created']);
+			$this->audit->diff('training_record', $r->getId(), null, ['_action' => 'created'] + $r->jsonSerialize());
 			if ($isOwn) {
 				$recipients = $this->approval->approverRecipients($type);
 				$this->notifications->notifyState(
