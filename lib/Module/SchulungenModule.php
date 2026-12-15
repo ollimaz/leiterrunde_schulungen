@@ -50,7 +50,7 @@ class SchulungenModule implements IModule, ITrainingCheckProvider {
 
 	public function getDocumentTypes(): array {
 		return [
-			new DocumentType('nachweis', 'Schulungsnachweise',
+			new DocumentType('nachweis', 'Nachweise',
 				'Leiterrunde/Schulungsnachweise/{jahr}/{nachname}, {vorname}',
 				['jahr', 'monat', 'datum', 'vorname', 'nachname', 'typ', 'id']),
 		];

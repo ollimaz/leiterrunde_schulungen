@@ -1,12 +1,12 @@
 {
     "translations": {
-        "Valid training records": "Gültige Schulungsnachweise",
+        "Valid training records": "Gültige Nachweise",
         "Invalid training session data": "Ungültige Schulungsdaten",
         "Select between 1 and 100 participants": "Wähle zwischen 1 und 100 Personen aus",
         "Participants must be unique person IDs": "Jede Person darf nur einmal ausgewählt werden",
         "Training type is inactive": "Die Schulungsart ist inaktiv",
         "Shared session details cannot be changed on an individual record": "Gemeinsame Schulungsdaten können nicht in einem einzelnen Nachweis geändert werden",
-        "No qualifying training records.": "Keine anrechenbaren Schulungsnachweise.",
+        "No qualifying training records.": "Keine anrechenbaren Nachweise.",
         "Approved": "Genehmigt",
         "Training": "Schulungen",
         "Required for events": "Für Veranstaltungen erforderlich",
@@ -38,7 +38,7 @@
         "Saved": "Gespeichert",
         "Checked person statuses": "Geprüfte Personenstatus",
         "Edit type": "Art bearbeiten",
-        "Training records": "Schulungsnachweise",
+        "Training records": "Nachweise",
         "Submit": "Einreichen",
         "File": "Datei",
         "Training status": "Schulungsstand",
