@@ -32,7 +32,7 @@ Requires the Leiterrunde app for persons, roles and permissions.]]></description
 	<repository>https://github.com/ollimaz/leiterrunde_schulungen</repository>
 	<dependencies>
 		<nextcloud min-version="29" max-version="36"/>
-		<app min-version="0.0.11">leiterrunde</app>
+		<app min-version="0.0.12">leiterrunde</app>
 	</dependencies>
 	<background-jobs>
 		<job>OCA\LeiterrundeSchulungen\BackgroundJob\TrainingCheckJob</job>
