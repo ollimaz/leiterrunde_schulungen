@@ -388,6 +388,8 @@ test('overview offers per-type urgency sorting including a required certificate'
 	assert.ok(typeSort);
 	assert.ok(fzSort);
 	assert.match(typeSort.label, /Kinder schützen/);
+	assert.match(typeSort.labelDesc, /Needs attention/);
+	assert.match(typeSort.label, /Least urgent first/);
 	assert.equal(typeSort.value(row('missing', 'ok')), 2);
 	assert.equal(typeSort.value(row('ok', 'missing')), 0);
 	assert.equal(fzSort.value(row('ok', 'missing')), 2);

@@ -212,10 +212,10 @@ async function viewUebersicht(v, ME, ctx) {
 	const bad = r => (severity[r.overall] ?? 2) >= 2;
 	const attentionSort = (key, name, state) => ({
 		key,
-		label: name + ' · ' + _t('Needs attention'),
+		label: name + ' · ' + _t('Least urgent first'),
 		value: r => severity[state(r)] ?? 2,
 		dirs: [-1, 1],
-		labelDesc: name + ' · ' + _t('Least urgent first'),
+		labelDesc: name + ' · ' + _t('Needs attention'),
 	});
 	const typeSorts = (matrix[0]?.types || []).map((t, i) => attentionSort('type-' + (t.type_id ?? i), t.name, r => r.types[i]?.state));
 	if (matrix[0]?.fz?.required) {
@@ -233,7 +233,7 @@ async function viewUebersicht(v, ME, ctx) {
 			], apply: (r, val) => val === 'bad' ? bad(r) : r.overall === val },
 		],
 		sorts: [
-			{ key: 'state', label: _t('Needs attention'), value: r => severity[r.overall] ?? 2, dirs: [-1, 1], labelDesc: _t('Least urgent first') },
+			{ key: 'state', label: _t('Least urgent first'), value: r => severity[r.overall] ?? 2, dirs: [-1, 1], labelDesc: _t('Needs attention') },
 			...typeSorts,
 			{ key: 'name', label: _t('Name'), value: r => r.person.last_name + ' ' + r.person.first_name },
 		],
