@@ -69,6 +69,13 @@ class TrainingSessionService {
 		if ($organisationId !== null) {
 			$this->orgs->find($organisationId);
 		}
+		TrainingFormService::validateValues($type, [
+			'title' => $data['title'],
+			'organisation' => $organisationId,
+			'hours' => $data['hours'],
+			'notes' => $data['notes'],
+			'file' => null,
+		]);
 		foreach ($personIds as $personId) {
 			$this->persons->find($personId);
 		}
@@ -108,7 +115,7 @@ class TrainingSessionService {
 			throw new ApiException('Invalid date (YYYY-MM-DD)', 422);
 		}
 		$title = trim($title);
-		if ($typeId <= 0 || $title === '' || mb_strlen($title) > 255 || mb_strlen($notes ?? '') > 10000
+		if ($typeId <= 0 || mb_strlen($title) > 255 || mb_strlen($notes ?? '') > 10000
 			|| !is_finite($hours) || $hours < 0 || $hours > 9999.99) {
 			throw new ApiException('Invalid training session data', 422);
 		}

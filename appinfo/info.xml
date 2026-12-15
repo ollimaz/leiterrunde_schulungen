@@ -14,7 +14,7 @@
 
 Training and certificate management:
 
-• Training types with validity periods, hour credits, required flags, self-service submission settings and per-type viewer/editor/approver access lists
+• Training types with validity periods, hour credits, required flags, self-service submission settings, configurable record form fields and per-type viewer/editor/approver access lists
 • Training records per person with certificate file upload and approve/reject workflow
 • Group training sessions that create records for all attendees
 • Organisations (organizing body) with typo-tolerant suggestions and an admin list

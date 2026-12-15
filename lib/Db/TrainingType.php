@@ -46,8 +46,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setIsFz(bool $v)
  * @method bool getAllowOwnSubmit()
  * @method void setAllowOwnSubmit(bool $v)
- * @method bool getOwnFileRequired()
- * @method void setOwnFileRequired(bool $v)
+ * @method ?string getFormConfig()
+ * @method void setFormConfig(?string $v)
  */
 class TrainingType extends BaseEntity {
 	protected string $name = '';
@@ -66,7 +66,7 @@ class TrainingType extends BaseEntity {
 	protected ?string $editorGroups = null;
 	protected bool $isFz = false;
 	protected bool $allowOwnSubmit = true;
-	protected bool $ownFileRequired = true;
+	protected ?string $formConfig = null;
 
 	public function __construct() {
 		$this->addType('validityMonths', 'integer');
@@ -77,7 +77,57 @@ class TrainingType extends BaseEntity {
 		$this->addType('active', 'boolean');
 		$this->addType('isFz', 'boolean');
 		$this->addType('allowOwnSubmit', 'boolean');
-		$this->addType('ownFileRequired', 'boolean');
+	}
+
+	public const FORM_MODE_HIDDEN = 'hidden';
+	public const FORM_MODE_OPTIONAL = 'optional';
+	public const FORM_MODE_REQUIRED = 'required';
+	public const FORM_FIELD_KEYS = ['file', 'title', 'organisation', 'hours', 'notes'];
+
+	public static function defaultFormConfig(string $hoursMode = self::FORM_MODE_OPTIONAL, string $fileMode = self::FORM_MODE_REQUIRED): array {
+		return ['fields' => [
+			'file' => $fileMode,
+			'title' => self::FORM_MODE_OPTIONAL,
+			'organisation' => self::FORM_MODE_OPTIONAL,
+			'hours' => $hoursMode,
+			'notes' => self::FORM_MODE_OPTIONAL,
+		]];
+	}
+
+	/** Validate and complete the administrator-supplied built-in field configuration. */
+	public static function normalizeFormConfig(array $config): array {
+		if (array_diff(array_keys($config), ['fields']) !== []) {
+			throw new \InvalidArgumentException('Invalid form configuration');
+		}
+		$fields = $config['fields'] ?? [];
+		if (!is_array($fields) || array_diff(array_keys($fields), self::FORM_FIELD_KEYS) !== []) {
+			throw new \InvalidArgumentException('Invalid form configuration');
+		}
+		$out = self::defaultFormConfig();
+		foreach (self::FORM_FIELD_KEYS as $field) {
+			if (!array_key_exists($field, $fields)) {
+				continue;
+			}
+			$mode = $fields[$field];
+			if (!is_string($mode) || !in_array($mode, [self::FORM_MODE_HIDDEN, self::FORM_MODE_OPTIONAL, self::FORM_MODE_REQUIRED], true)) {
+				throw new \InvalidArgumentException('Invalid form configuration');
+			}
+			$out['fields'][$field] = $mode;
+		}
+		return $out;
+	}
+
+	/** Stored configuration is already validated on write; malformed legacy data falls back to safe defaults. */
+	public function formConfig(): array {
+		if ($this->formConfig === null || $this->formConfig === '') {
+			return self::defaultFormConfig();
+		}
+		try {
+			$decoded = json_decode($this->formConfig, true, 512, JSON_THROW_ON_ERROR);
+			return is_array($decoded) ? self::normalizeFormConfig($decoded) : self::defaultFormConfig();
+		} catch (\Throwable) {
+			return self::defaultFormConfig();
+		}
 	}
 
 	/** @return string[] */
@@ -130,6 +180,7 @@ class TrainingType extends BaseEntity {
 		$out['viewer_groups'] = $this->viewerGroups();
 		$out['editor_users'] = $this->editorUsers();
 		$out['editor_groups'] = $this->editorGroups();
+		$out['form_config'] = $this->formConfig();
 		return $out;
 	}
 }

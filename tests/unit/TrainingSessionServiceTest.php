@@ -74,7 +74,6 @@ class TrainingSessionServiceTest extends TestCase {
 			['2026-11-01', INF, 'Training', [1], null],
 			['2026-11-01', NAN, 'Training', [1], null],
 			['2026-11-01', 10000, 'Training', [1], null],
-			['2026-11-01', 2, ' ', [1], null],
 			['2026-11-01', 2, str_repeat('x', 256), [1], null],
 			['2026-11-01', 2, 'Training', [], null],
 			['2026-11-01', 2, 'Training', [1, 1], null],
@@ -109,6 +108,17 @@ class TrainingSessionServiceTest extends TestCase {
 		$result = $this->service->create(1, '2026-11-01', 2, 'Training', [1, 2], null);
 		$this->assertSame(10, $result['id']);
 		$this->assertSame([1, 2], array_column($result['records'], 'person_id'));
+	}
+
+	public function testCreateRejectsMissingRequiredFormFieldsBeforeTransaction(): void {
+		$type = $this->typeEntity();
+		$type->setFormConfig(json_encode(['fields' => ['hours' => 'required']], JSON_THROW_ON_ERROR));
+		$this->types->method('find')->willReturn($type);
+		$this->approval->method('requireEditForType');
+		$this->db->expects($this->never())->method('beginTransaction');
+		$this->sessions->expects($this->never())->method('createSession');
+		$this->expectException(ApiException::class);
+		$this->service->create(1, '2026-11-01', 0, 'Training', [1], null);
 	}
 
 	public function testFailureRollsBackEntireSession(): void {

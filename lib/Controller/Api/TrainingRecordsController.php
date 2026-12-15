@@ -14,8 +14,10 @@ use OCA\Leiterrunde\Controller\Api\ApiController;
 use OCA\LeiterrundeSchulungen\Db\TrainingRecord;
 use OCA\LeiterrundeSchulungen\Db\TrainingRecordMapper;
 use OCA\LeiterrundeSchulungen\Db\TrainingOrganisationMapper;
+use OCA\LeiterrundeSchulungen\Db\TrainingType;
 use OCA\LeiterrundeSchulungen\Db\TrainingTypeMapper;
 use OCA\LeiterrundeSchulungen\Service\TrainingApprovalService;
+use OCA\LeiterrundeSchulungen\Service\TrainingFormService;
 use OCA\Leiterrunde\Exception\ApiException;
 use OCA\Leiterrunde\Exception\ForbiddenException;
 use OCA\Leiterrunde\Service\AuditService;
@@ -136,9 +138,6 @@ class TrainingRecordsController extends ApiController {
 			}
 			$upload = $this->request->getUploadedFile('file');
 			$hasUpload = is_array($upload) && !empty($upload['tmp_name']) && is_file($upload['tmp_name']);
-			if ($isOwn && $type->getOwnFileRequired() && !$hasUpload) {
-				throw new ApiException('A file is required for this training type', 422);
-			}
 			$user = $this->perm->requireLoggedIn();
 			$r = new TrainingRecord();
 			$r->setPersonId($person_id);
@@ -157,6 +156,7 @@ class TrainingRecordsController extends ApiController {
 			$r->setStatus('pending');
 			$r->setCreatedBy($user->getUID());
 			$r->setCreatedAt(time());
+			TrainingFormService::validateRecord($type, $r);
 			if ($hasUpload) {
 				$vars = $this->docVars($person_id);
 
@@ -187,7 +187,19 @@ class TrainingRecordsController extends ApiController {
 	public function approve(int $id, ?string $decision_note = null): JSONResponse {
 		return $this->wrap(function () use ($id, $decision_note) {
 			$r = $this->mapper->find($id);
-			$this->assertCanDecide($r);
+			$type = $this->typeMapper->find($r->getTypeId());
+			$this->approval->requireForType($type);
+			TrainingFormService::validateRecord($type, $r, true);
+			if (($type->formConfig()['fields']['file'] ?? null) === TrainingType::FORM_MODE_REQUIRED) {
+				try {
+					if ($r->getFileOwner() === null) {
+						throw new \RuntimeException('Missing file owner');
+					}
+					$this->files->get($r->getFileOwner(), $r->getFileId());
+				} catch (\Throwable) {
+					throw new ApiException('A required file is not available', 422);
+				}
+			}
 			$before = $r->jsonSerialize();
 			$r->setStatus('approved');
 			$r->setDecidedBy($this->perm->requireLoggedIn()->getUID());
@@ -257,9 +269,6 @@ class TrainingRecordsController extends ApiController {
 						if (!$targetType->getAllowOwnSubmit()) {
 							throw new ForbiddenException('This training type cannot be submitted by users');
 						}
-						if ($targetType->getOwnFileRequired() && $r->getFileId() === null) {
-							throw new ApiException('A file is required for this training type', 422);
-						}
 					} else {
 						$this->approval->requireEditForType($targetType);
 					}
@@ -299,6 +308,7 @@ class TrainingRecordsController extends ApiController {
 				}
 				$r->setOrganisationId($organisation_id);
 			}
+			TrainingFormService::validateRecord($this->typeMapper->find($r->getTypeId()), $r);
 			$r = $this->mapper->update($r);
 			$this->audit->diff('training_record', $r->getId(), $before, $r->jsonSerialize());
 			return $r->jsonSerialize();
@@ -371,10 +381,6 @@ class TrainingRecordsController extends ApiController {
 			$this->assertCanMutate($r);
 			if ($r->getFileId() === null || $r->getFileOwner() === null) {
 				throw new ApiException('No file present', 404);
-			}
-			$type = $this->typeMapper->find($r->getTypeId());
-			if ($this->isOwnPendingRecord($r) && $type->getOwnFileRequired()) {
-				throw new ApiException('A file is required for this training type', 422);
 			}
 			$before = $r->jsonSerialize();
 			$this->removeStoredFile($r);

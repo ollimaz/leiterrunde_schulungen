@@ -184,12 +184,18 @@
         "Invalid user": "Ungültiger Benutzer",
         "Invalid group": "Ungültige Gruppe",
         "Users may submit this type themselves": "Benutzende dürfen diese Schulungsart selbst einreichen",
-        "File required for own submissions": "Datei bei eigenen Einreichungen erforderlich",
-        "Required for this training type.": "Für diese Schulungsart erforderlich.",
         "Optional for this training type.": "Für diese Schulungsart optional.",
-        "Please select a file": "Bitte eine Datei auswählen",
-        "A file is required for this training type": "Für diese Schulungsart ist eine Datei erforderlich",
-        "This training type cannot be submitted by users": "Diese Schulungsart kann nicht selbst eingereicht werden"
+        "This training type cannot be submitted by users": "Diese Schulungsart kann nicht selbst eingereicht werden",
+        "File upload": "Datei-Upload",
+        "Field": "Feld",
+        "Visible": "Sichtbar",
+        "Form fields": "Formularfelder",
+        "Required before approval.": "Vor der Genehmigung erforderlich.",
+        "Required non-file fields are enforced when records are created or saved. Required files may be uploaded later and are enforced before approval.": "Erforderliche sonstige Felder werden beim Erstellen oder Speichern von Nachweisen geprüft. Erforderliche Dateien können später hochgeladen werden und werden vor der Genehmigung geprüft.",
+        "Please fill required fields: {fields}": "Bitte erforderliche Felder ausfüllen: {fields}",
+        "Required form fields missing: %s": "Erforderliche Formularfelder fehlen: %s",
+        "A required file is not available": "Eine erforderliche Datei ist nicht verfügbar",
+        "Invalid form configuration": "Ungültige Formularkonfiguration"
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }

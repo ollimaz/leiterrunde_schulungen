@@ -74,6 +74,11 @@ class TrainingRecordsControllerTest extends TestCase {
 		return $type;
 	}
 
+	private function configureForm(TrainingType $type, array $fields): TrainingType {
+		$type->setFormConfig(json_encode(['fields' => $fields], JSON_THROW_ON_ERROR));
+		return $type;
+	}
+
 	private function person(int $id): Person {
 		return new class($id) extends Person {
 			public function __construct(private int $personId) {}
@@ -245,7 +250,6 @@ class TrainingRecordsControllerTest extends TestCase {
 	public function testCreateForAnotherPersonRequiresTypeEditorNotLegacySubmitCapability(): void {
 		$type = $this->typeWithId(7);
 		$type->setAllowOwnSubmit(false);
-		$type->setOwnFileRequired(true);
 		$typeMapper = $this->createMock(TrainingTypeMapper::class);
 		$typeMapper->method('find')->with(7)->willReturn($type);
 		$perm = $this->createMock(PermissionService::class);
@@ -409,36 +413,8 @@ class TrainingRecordsControllerTest extends TestCase {
 		$this->assertSame(403, $response->getStatus());
 	}
 
-	public function testOwnSubmissionRequiresFileWhenConfigured(): void {
+	public function testOwnSubmissionWithoutFileSucceedsBecauseFilesAreRequiredBeforeApproval(): void {
 		$type = $this->typeWithId(7);
-		$type->setOwnFileRequired(true);
-		$typeMapper = $this->createMock(TrainingTypeMapper::class);
-		$typeMapper->method('find')->with(7)->willReturn($type);
-		$perm = $this->createMock(PermissionService::class);
-		$perm->method('currentPerson')->willReturn($this->person(34));
-		$perm->method('require')->with('training.records.submitOwn');
-		$perm->expects($this->never())->method('requireLoggedIn');
-		$persons = $this->createMock(PersonMapper::class);
-		$persons->method('find')->with(34)->willReturn($this->person(34));
-		$request = $this->createMock(IRequest::class);
-		$request->method('getUploadedFile')->with('file')->willReturn(null);
-		$records = $this->createMock(TrainingRecordMapper::class);
-		$records->expects($this->never())->method('insert');
-
-		$response = $this->controller([
-			IRequest::class => $request,
-			TrainingRecordMapper::class => $records,
-			TrainingTypeMapper::class => $typeMapper,
-			PermissionService::class => $perm,
-			PersonMapper::class => $persons,
-		])->create(34, 7, '2026-01-15', 0.0);
-
-		$this->assertSame(422, $response->getStatus());
-	}
-
-	public function testOwnSubmissionWithoutFileSucceedsWhenNotRequired(): void {
-		$type = $this->typeWithId(7);
-		$type->setOwnFileRequired(false);
 		$typeMapper = $this->createMock(TrainingTypeMapper::class);
 		$typeMapper->method('find')->with(7)->willReturn($type);
 		$perm = $this->createMock(PermissionService::class);
@@ -470,6 +446,32 @@ class TrainingRecordsControllerTest extends TestCase {
 		$this->assertNull($response->getData()['file_id']);
 	}
 
+	public function testCreateRejectsMissingRequiredNonFileFields(): void {
+		$type = $this->configureForm($this->typeWithId(7), ['title' => 'required', 'hours' => 'required']);
+		$typeMapper = $this->createMock(TrainingTypeMapper::class);
+		$typeMapper->method('find')->with(7)->willReturn($type);
+		$perm = $this->createMock(PermissionService::class);
+		$perm->method('currentPerson')->willReturn($this->person(34));
+		$perm->method('require')->with('training.records.submitOwn');
+		$perm->method('requireLoggedIn')->willReturn($this->user('owner'));
+		$persons = $this->createMock(PersonMapper::class);
+		$persons->method('find')->with(34)->willReturn($this->person(34));
+		$request = $this->createMock(IRequest::class);
+		$request->method('getUploadedFile')->with('file')->willReturn(null);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->expects($this->never())->method('insert');
+
+		$response = $this->controller([
+			IRequest::class => $request,
+			TrainingRecordMapper::class => $records,
+			TrainingTypeMapper::class => $typeMapper,
+			PermissionService::class => $perm,
+			PersonMapper::class => $persons,
+		])->create(34, 7, '2026-01-15', 0.0);
+
+		$this->assertSame(422, $response->getStatus());
+	}
+
 	public function testOwnPendingRecordCannotBeRetargetedToTypeWithSelfServiceDisabled(): void {
 		$record = $this->record(12, 34, 7, 'pending', 'owner');
 		$sourceType = $this->typeWithId(7);
@@ -497,11 +499,10 @@ class TrainingRecordsControllerTest extends TestCase {
 		$this->assertSame(7, $record->getTypeId());
 	}
 
-	public function testOwnPendingRecordCannotBeRetargetedToFileRequiredTypeWithoutFile(): void {
+	public function testUpdateRejectsMissingRequiredFieldsOnTargetType(): void {
 		$record = $this->record(12, 34, 7, 'pending', 'owner');
 		$sourceType = $this->typeWithId(7);
-		$targetType = $this->typeWithId(8);
-		$targetType->setOwnFileRequired(true);
+		$targetType = $this->configureForm($this->typeWithId(8), ['title' => 'required']);
 		$records = $this->createMock(TrainingRecordMapper::class);
 		$records->method('find')->with(12)->willReturn($record);
 		$records->expects($this->never())->method('update');
@@ -521,35 +522,104 @@ class TrainingRecordsControllerTest extends TestCase {
 		])->update(12, 8);
 
 		$this->assertSame(422, $response->getStatus());
-		$this->assertSame(7, $record->getTypeId());
 	}
 
-	public function testOwnerCannotRemoveRequiredFileFromPendingSubmission(): void {
-		$record = $this->record(12, 34, 7, 'pending', 'owner');
-		$record->setFileOwner('owner');
-		$record->setFileId(123);
+	public function testApprovalRequiresConfiguredFile(): void {
+		$record = $this->record(12, 99, 7);
 		$type = $this->typeWithId(7);
-		$type->setOwnFileRequired(true);
 		$records = $this->createMock(TrainingRecordMapper::class);
 		$records->method('find')->with(12)->willReturn($record);
 		$records->expects($this->never())->method('update');
 		$types = $this->createMock(TrainingTypeMapper::class);
 		$types->method('find')->with(7)->willReturn($type);
-		$perm = $this->createMock(PermissionService::class);
-		$perm->method('currentPerson')->willReturn($this->person(34));
-		$perm->method('requireLoggedIn')->willReturn($this->user('owner'));
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->expects($this->once())->method('requireForType')->with($type);
 		$files = $this->createMock(DocumentStorageService::class);
 		$files->expects($this->never())->method('get');
 
 		$response = $this->controller([
 			TrainingRecordMapper::class => $records,
 			TrainingTypeMapper::class => $types,
+			TrainingApprovalService::class => $approval,
+			DocumentStorageService::class => $files,
+		])->approve(12);
+
+		$this->assertSame(422, $response->getStatus());
+	}
+
+	public function testApprovalRequiresConfiguredNonFileFields(): void {
+		$record = $this->record(12, 99, 7);
+		$type = $this->configureForm($this->typeWithId(7), ['title' => 'required', 'file' => 'optional']);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('find')->with(12)->willReturn($record);
+		$records->expects($this->never())->method('update');
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('find')->with(7)->willReturn($type);
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->expects($this->once())->method('requireForType')->with($type);
+
+		$response = $this->controller([
+			TrainingRecordMapper::class => $records,
+			TrainingTypeMapper::class => $types,
+			TrainingApprovalService::class => $approval,
+		])->approve(12);
+
+		$this->assertSame(422, $response->getStatus());
+	}
+
+	public function testApprovalSucceedsWhenRequiredFileExists(): void {
+		$record = $this->record(12, 99, 7);
+		$record->setFileOwner('owner');
+		$record->setFileId(123);
+		$type = $this->typeWithId(7);
+		$file = $this->createMock(File::class);
+		$files = $this->createMock(DocumentStorageService::class);
+		$files->expects($this->once())->method('get')->with('owner', 123)->willReturn($file);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('find')->with(12)->willReturn($record);
+		$records->expects($this->once())->method('update')->willReturnArgument(0);
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->method('find')->with(7)->willReturn($type);
+		$approval = $this->createMock(TrainingApprovalService::class);
+		$approval->expects($this->once())->method('requireForType')->with($type);
+		$perm = $this->createMock(PermissionService::class);
+		$perm->method('requireLoggedIn')->willReturn($this->user('approver'));
+
+		$response = $this->controller([
+			TrainingRecordMapper::class => $records,
+			TrainingTypeMapper::class => $types,
+			TrainingApprovalService::class => $approval,
+			DocumentStorageService::class => $files,
+			PermissionService::class => $perm,
+		])->approve(12);
+
+		$this->assertSame(200, $response->getStatus());
+		$this->assertSame('approved', $response->getData()['status']);
+	}
+
+	public function testOwnerCanRemoveRequiredFileBeforeApproval(): void {
+		$record = $this->record(12, 34, 7, 'pending', 'owner');
+		$record->setFileOwner('owner');
+		$record->setFileId(123);
+		$file = $this->createMock(File::class);
+		$file->expects($this->once())->method('delete');
+		$files = $this->createMock(DocumentStorageService::class);
+		$files->expects($this->once())->method('get')->with('owner', 123)->willReturn($file);
+		$records = $this->createMock(TrainingRecordMapper::class);
+		$records->method('find')->with(12)->willReturn($record);
+		$records->expects($this->once())->method('update')->willReturnArgument(0);
+		$perm = $this->createMock(PermissionService::class);
+		$perm->method('currentPerson')->willReturn($this->person(34));
+		$perm->method('requireLoggedIn')->willReturn($this->user('owner'));
+
+		$response = $this->controller([
+			TrainingRecordMapper::class => $records,
 			PermissionService::class => $perm,
 			DocumentStorageService::class => $files,
 		])->deleteFile(12);
 
-		$this->assertSame(422, $response->getStatus());
-		$this->assertSame(123, $record->getFileId());
+		$this->assertSame(200, $response->getStatus());
+		$this->assertNull($response->getData()['file_id']);
 	}
 
 }

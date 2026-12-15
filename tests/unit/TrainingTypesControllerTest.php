@@ -86,7 +86,7 @@ class TrainingTypesControllerTest extends TestCase {
 		$this->assertSame(['carol'], $rows[0]['editor_users']);
 		$this->assertSame(['schulung'], $rows[0]['editor_groups']);
 	}
-	public function testCreateStoresSubmissionSettings(): void {
+	public function testCreateStoresSubmissionAndFormSettings(): void {
 		$perm = $this->createMock(PermissionService::class);
 		$perm->expects($this->once())->method('require')->with('training.types.write');
 		$types = $this->createMock(TrainingTypeMapper::class);
@@ -99,12 +99,43 @@ class TrainingTypesControllerTest extends TestCase {
 		$approval->method('normalizeGroups')->willReturn([]);
 
 		$response = $this->controller($perm, $types, $approval)->create(
-			'Führungszeugnis', 36, 0.0, null, true, true, -100, true, false, false
+			name: 'Führungszeugnis',
+			validity_months: 36,
+			min_hours: 0.0,
+			required: true,
+			required_for_event: true,
+			sort: -100,
+			allow_own_submit: false,
+			form_config: ['fields' => [
+				'file' => 'hidden',
+				'title' => 'required',
+				'organisation' => 'optional',
+				'hours' => 'hidden',
+				'notes' => 'optional',
+			]],
 		);
 
 		$this->assertSame(201, $response->getStatus());
 		$this->assertFalse($response->getData()['allow_own_submit']);
-		$this->assertFalse($response->getData()['own_file_required']);
+		$this->assertSame('hidden', $response->getData()['form_config']['fields']['file']);
+		$this->assertSame('required', $response->getData()['form_config']['fields']['title']);
+		$this->assertSame('hidden', $response->getData()['form_config']['fields']['hours']);
 	}
+
+	public function testCreateRejectsInvalidFormConfiguration(): void {
+		$perm = $this->createMock(PermissionService::class);
+		$perm->method('require')->with('training.types.write');
+		$types = $this->createMock(TrainingTypeMapper::class);
+		$types->expects($this->never())->method('insert');
+		$approval = $this->createMock(TrainingApprovalService::class);
+
+		$response = $this->controller($perm, $types, $approval)->create(
+			name: 'Type',
+			form_config: ['fields' => ['file' => 'sometimes']],
+		);
+
+		$this->assertSame(422, $response->getStatus());
+	}
+
 
 }
