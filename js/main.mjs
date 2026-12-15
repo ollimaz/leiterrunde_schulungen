@@ -210,6 +210,17 @@ async function viewUebersicht(v, ME, ctx) {
 	const typeNames = matrix.length ? matrix[0].types.map(t => t.name) : [];
 	const severity = { ok: 0, warn: 1, fail: 2, missing: 2 };
 	const bad = r => (severity[r.overall] ?? 2) >= 2;
+	const attentionSort = (key, name, state) => ({
+		key,
+		label: name + ' · ' + _t('Needs attention'),
+		value: r => severity[state(r)] ?? 2,
+		dirs: [-1, 1],
+		labelDesc: name + ' · ' + _t('Least urgent first'),
+	});
+	const typeSorts = (matrix[0]?.types || []).map((t, i) => attentionSort('type-' + (t.type_id ?? i), t.name, r => r.types[i]?.state));
+	if (matrix[0]?.fz?.required) {
+		typeSorts.push(attentionSort('fz', matrix[0].fz.name || _t('Certificate of conduct'), r => r.fz?.state));
+	}
 
 	const lv = listView({
 		scope: 'training-status',
@@ -223,6 +234,7 @@ async function viewUebersicht(v, ME, ctx) {
 		],
 		sorts: [
 			{ key: 'state', label: _t('Needs attention'), value: r => severity[r.overall] ?? 2, dirs: [-1, 1], labelDesc: _t('Least urgent first') },
+			...typeSorts,
 			{ key: 'name', label: _t('Name'), value: r => r.person.last_name + ' ' + r.person.first_name },
 		],
 		card: (r) => itemCard({

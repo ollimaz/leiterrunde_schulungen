@@ -373,6 +373,26 @@ test('overview hides an optional migrated certificate and shows a required one',
 	assert.match(textOf(env.view), /Führungszeugnis/);
 });
 
+test('overview offers per-type urgency sorting including a required certificate', async () => {
+	const row = (typeState, fzState) => ({
+		person: { id: 1, first_name: 'Ada', last_name: 'Example' },
+		types: [{ type_id: 11, name: 'Kinder schützen', state: typeState }],
+		hours: [], overall: 'ok',
+		fz: { required: true, state: fzState, name: 'Führungszeugnis' },
+	});
+	const env = setup({ matrix: [row('ok', 'missing')] });
+	await env.render('#/uebersicht', { caps: { 'training.check': true } });
+	const sorts = env.listViews['training-status'].config.sorts;
+	const typeSort = sorts.find(s => s.key === 'type-11');
+	const fzSort = sorts.find(s => s.key === 'fz');
+	assert.ok(typeSort);
+	assert.ok(fzSort);
+	assert.match(typeSort.label, /Kinder schützen/);
+	assert.equal(typeSort.value(row('missing', 'ok')), 2);
+	assert.equal(typeSort.value(row('ok', 'missing')), 0);
+	assert.equal(fzSort.value(row('ok', 'missing')), 2);
+});
+
 test('optional certificate status is hidden; required certificate uses the migrated type name and record details', async () => {
 	let env = setup({
 		personStatus: { types: [], hours: [], fz: { required: false, state: 'missing', name: 'Führungszeugnis' }, overall: 'ok' },
