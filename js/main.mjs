@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Leiterrunde
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-const { mountApp, h, badge, toast, formatDate, put, lrPageHeader, lrFigures, field, checkField, formActions, emptyState, listView, persistForm, menuButton, BADGE_LABELS, itemCard, leadCell, combobox } = window.LeiterrundeUI;
+const { mountApp, h, badge, toast, formatDate, put, lrPageHeader, field, checkField, formActions, emptyState, listView, persistForm, menuButton, BADGE_LABELS, itemCard, leadCell, combobox } = window.LeiterrundeUI;
 const { t: _t, n: _n } = window.LeiterrundeUI.l10n('leiterrunde_schulungen');
 
 const APP = 'leiterrunde_schulungen';
@@ -212,6 +212,7 @@ async function viewUebersicht(v, ME, ctx) {
 	const bad = r => (severity[r.overall] ?? 2) >= 2;
 	const attentionSort = (key, name, state) => ({
 		key,
+		group: _t('Training types'),
 		label: name + ' · ' + _t('Least urgent first'),
 		value: r => severity[state(r)] ?? 2,
 		dirs: [-1, 1],
@@ -226,17 +227,21 @@ async function viewUebersicht(v, ME, ctx) {
 		scope: 'training-status',
 		search: { placeholder: _t('Search people …'), text: r => r.person.last_name + ' ' + r.person.first_name },
 		filters: [
-			{ key: 'state', label: _t('Status'), options: [
-				{ value: '', label: _t('All') },
-				{ value: 'bad', label: _t('Needs attention') },
-				{ value: 'ok', label: BADGE_LABELS.ok },
+			{ key: 'state', label: _t('Status'), display: 'chips', options: [
+				{ value: '', label: _t('All'), count: rows => rows.length },
+				{ value: 'bad', label: _t('Needs attention'), count: rows => rows.filter(bad).length },
+				{ value: 'warn', label: _t('Expiring'), count: rows => rows.filter(r => r.overall === 'warn').length },
+				{ value: 'ok', label: _t('Cleared'), count: rows => rows.filter(r => r.overall === 'ok').length },
 			], apply: (r, val) => val === 'bad' ? bad(r) : r.overall === val },
 		],
 		sorts: [
-			{ key: 'state', label: _t('Least urgent first'), value: r => severity[r.overall] ?? 2, dirs: [-1, 1], labelDesc: _t('Needs attention') },
+			{ key: 'state', group: _t('Overall status'), label: _t('Least urgent first'), value: r => severity[r.overall] ?? 2, dirs: [-1, 1], labelDesc: _t('Needs attention') },
 			...typeSorts,
-			{ key: 'name', label: _t('Name'), value: r => r.person.last_name + ' ' + r.person.first_name },
+			{ key: 'name', group: _t('Person'), label: _t('Name'), value: r => r.person.last_name + ' ' + r.person.first_name },
 		],
+		resultCount: (visible, total) => _t('{visible} of {total} people', { visible, total }),
+		reset: _t('Reset'),
+		sortLabel: _t('Sort by'),
 		card: (r) => itemCard({
 			title: r.person.last_name + ', ' + r.person.first_name,
 			href: OC.generateUrl('/apps/leiterrunde/') + '#/adressen/' + r.person.id,
@@ -255,13 +260,7 @@ async function viewUebersicht(v, ME, ctx) {
 	});
 	lv.setRows(matrix);
 
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Training status') }),
-		lrFigures([
-			{ label: _t('Cleared'), value: matrix.filter(r => r.overall === 'ok').length },
-			{ label: _t('Expiring'), value: matrix.filter(r => r.overall === 'warn').length, state: matrix.some(r => r.overall === 'warn') ? 'warn' : undefined },
-			{ label: _t('Expired or missing'), value: matrix.filter(bad).length, state: matrix.some(bad) ? 'fail' : undefined, tag: _t('Check') },
-		]),
-		lv.el);
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Training status') }), lv.el);
 }
 
 async function viewNachweise(v, ME, { api, coreApi }) {

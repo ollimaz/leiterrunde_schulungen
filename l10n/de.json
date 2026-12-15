@@ -195,7 +195,10 @@
         "Please fill required fields: {fields}": "Bitte erforderliche Felder ausfüllen: {fields}",
         "Required form fields missing: %s": "Erforderliche Formularfelder fehlen: %s",
         "A required file is not available": "Eine erforderliche Datei ist nicht verfügbar",
-        "Invalid form configuration": "Ungültige Formularkonfiguration"
+        "Invalid form configuration": "Ungültige Formularkonfiguration",
+        "Reset": "Zurücksetzen",
+        "Sort by": "Sortieren nach",
+        "{visible} of {total} people": "{visible} von {total} Personen"
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }
