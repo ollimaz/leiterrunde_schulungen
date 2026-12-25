@@ -30,6 +30,9 @@ Requires the Leiterrunde app for persons, roles and permissions.]]></description
 	<category>organization</category>
 	<bugs>https://github.com/ollimaz/leiterrunde_schulungen/issues</bugs>
 	<repository>https://github.com/ollimaz/leiterrunde_schulungen</repository>
+	<screenshot small-thumbnail="https://raw.githubusercontent.com/ollimaz/leiterrunde_schulungen/main/.github/screenshots/uebersicht-klein.png">https://raw.githubusercontent.com/ollimaz/leiterrunde_schulungen/main/.github/screenshots/uebersicht.png</screenshot>
+	<screenshot small-thumbnail="https://raw.githubusercontent.com/ollimaz/leiterrunde_schulungen/main/.github/screenshots/nachweise-klein.png">https://raw.githubusercontent.com/ollimaz/leiterrunde_schulungen/main/.github/screenshots/nachweise.png</screenshot>
+	<screenshot small-thumbnail="https://raw.githubusercontent.com/ollimaz/leiterrunde_schulungen/main/.github/screenshots/schulungsarten-klein.png">https://raw.githubusercontent.com/ollimaz/leiterrunde_schulungen/main/.github/screenshots/schulungsarten.png</screenshot>
 	<dependencies>
 		<database>mysql</database>
 		<database>pgsql</database>
