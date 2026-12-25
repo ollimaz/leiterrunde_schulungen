@@ -154,8 +154,7 @@ const NAV = [
 	{ route: '#/uebersicht', label: _t('Overview'), cap: 'training.check', icon: 'dashboard' },
 	{ route: '#/mein', label: _t('My training status'), cap: null, requiresPerson: true, icon: 'account' },
 	{ route: '#/nachweise', label: _t('Training records'), cap: null, icon: 'clipboard' },
-	{ route: '#/schulungsarten', label: _t('Training types'), cap: 'training.types.write', section: _t('Administration'), icon: 'list' },
-	{ route: '#/organisationen', label: _t('Organisations'), cap: 'training.types.write', section: _t('Administration'), icon: 'list' },
+	{ route: '#/einstellungen', label: _t('Settings'), cap: ['training.types.write', 'settings.manage'], icon: 'list' },
 ];
 
 function trainingDetails(status, isHours = false) {
@@ -403,6 +402,48 @@ function recordForm(v, ME, { api, coreApi }, r) {
 				h('button', { class: 'lr-btn secondary', onclick: () => viewNachweise(v, ME, { api, coreApi }) }, _t('Cancel')))));
 }
 
+/** Views of the settings, each with its own right. */
+function settingsTabs(ME, current) {
+	return h('div', { class: 'lr-tabs' }, ...[
+		['#/einstellungen', _t('Training types'), 'training.types.write'],
+		['#/einstellungen/organisationen', _t('Organisations'), 'training.types.write'],
+		['#/einstellungen/regeln', _t('Rules'), 'settings.manage'],
+	].filter(([, , cap]) => ME.caps[cap]).map(([hash, label]) => h('button', {
+		type: 'button', class: hash === current ? 'active' : '', 'aria-current': hash === current ? 'page' : 'false',
+		onclick: () => { location.hash = hash; },
+	}, label)));
+}
+
+async function viewEinstellungen(v, ME, ctx) {
+	return ME.caps['training.types.write'] ? viewTypen(v, ME, ctx) : viewRegeln(v, ME, ctx);
+}
+
+async function viewRegeln(v, ME, { api }) {
+	if (!ME.caps['settings.manage']) { location.hash = '#/uebersicht'; return; }
+	const s = await api('/settings');
+	const days = h('input', { type: 'number', min: 0, value: s.warn_days ?? '' }), months = h('input', { type: 'number', min: 0, value: s.hours_window_months ?? '' });
+	const saved = (s.scope_statuses || '').split(',').map(x => x.trim()).filter(Boolean);
+	const boxes = ['aktiv', 'nwl', 'inaktiv', 'ehemalig', ...saved.filter(k => !['aktiv', 'nwl', 'inaktiv', 'ehemalig'].includes(k))].map(key => {
+		const box = h('input', { type: 'checkbox' });
+		box.checked = saved.includes(key);
+		return [key, box];
+	});
+	const save = async () => {
+		try {
+			await api('/settings', { method: 'PUT', json: { warn_days: days.value, hours_window_months: months.value,
+				scope_statuses: boxes.filter(([, box]) => box.checked).map(([key]) => key).join(',') } });
+			toast(_t('Saved'), false);
+		} catch (e) { toast(e.message); }
+	};
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Settings') }),
+		settingsTabs(ME, '#/einstellungen/regeln'),
+		h('div', { class: 'lr-form lr-formgrid' },
+			field(_t('Warning period (days)'), days, 4), field(_t('Hours account period (months)'), months, 4),
+			h('div', { class: 'lr-f col-12' }, h('span', { class: 'lr-flabel' }, _t('Checked person statuses')),
+				...boxes.map(([key, box]) => checkField(BADGE_LABELS[key] || key, box))),
+			formActions(h('button', { class: 'lr-btn', onclick: save }, _t('Save')))));
+}
+
 async function viewTypen(v, ME, ctx) {
 	const { api, coreApi } = ctx;
 	await loadTypes(api);
@@ -492,8 +533,9 @@ async function viewTypen(v, ME, ctx) {
 	});
 	lv.setRows(TYPES);
 	const refresh = () => viewTypen(v, ME, ctx);
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Training types'),
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Settings'),
 			actions: canWrite ? [h('button', { class: 'lr-btn secondary', onclick: () => typeForm(null) }, _t('New type'))] : [] }),
+		settingsTabs(ME, '#/einstellungen'),
 		lv.el);
 }
 
@@ -522,8 +564,9 @@ async function viewOrganisationen(v, ME, { api }) {
 		empty: _t('No organisations yet.'),
 	});
 	lv.setRows(rows);
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Organisations'),
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Training'), title: _t('Settings'),
 			actions: canWrite ? [h('button', { class: 'lr-btn secondary', onclick: () => orgForm(v, ME, { api }, null) }, _t('New organisation'))] : [] }),
+		settingsTabs(ME, '#/einstellungen/organisationen'),
 		lv.el);
 }
 
@@ -676,8 +719,11 @@ mountApp({
 		'#/nachweise': viewNachweise,
 		'#/nachweis-neu': viewNachweisNeu,
 		'#/gruppen': async () => { location.hash = '#/nachweise'; },
-		'#/schulungsarten': viewTypen,
-		'#/organisationen': viewOrganisationen,
+		'#/einstellungen': viewEinstellungen,
+		'#/einstellungen/organisationen': viewOrganisationen,
+		'#/einstellungen/regeln': viewRegeln,
+		'#/schulungsarten': async () => { location.replace('#/einstellungen'); }, // old address
+		'#/organisationen': async () => { location.replace('#/einstellungen/organisationen'); }, // old address
 		'#/mein': viewMein,
 	},
 	defaultRoute: '#/uebersicht',

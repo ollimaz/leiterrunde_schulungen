@@ -198,7 +198,9 @@
         "Invalid form configuration": "Ungültige Formularkonfiguration",
         "Reset": "Zurücksetzen",
         "Sort by": "Sortieren nach",
-        "{visible} of {total} people": "{visible} von {total} Personen"
+        "{visible} of {total} people": "{visible} von {total} Personen",
+        "Rules": "Regeln",
+        "Settings": "Einstellungen"
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }

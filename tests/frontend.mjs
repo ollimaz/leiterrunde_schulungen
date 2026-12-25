@@ -142,12 +142,24 @@ const formConfig = (overrides = {}) => ({ fields: {
 
 test('navigation has no separate certificate area; types use the type-write capability', () => {
 	const env = setup();
-	const typesItem = env.app.nav.find(i => i.route === '#/schulungsarten');
-	assert.equal(typesItem.label, 'Training types');
-	assert.equal(typesItem.cap, 'training.types.write');
+	const settings = env.app.nav.find(i => i.route === '#/einstellungen');
+	assert.deepEqual(Array.from(settings.cap), ['training.types.write', 'settings.manage']);
 	assert.equal(env.app.nav.some(i => i.route === '#/fz'), false);
 	assert.equal(env.app.routes['#/fz'], undefined);
 	assert.equal(env.app.nav.find(i => i.route === '#/mein').requiresPerson, true);
+});
+
+test('settings only offer the views the user may change', async () => {
+	const env = setup({ types: [] });
+	const tabs = () => nodes(env.view, n => n.tag === 'button' && ['Training types', 'Organisations', 'Rules'].includes(textOf(n))).map(textOf);
+	await env.render('#/einstellungen', { caps: { 'training.types.write': true } });
+	assert.deepEqual(tabs(), ['Training types', 'Organisations']);
+	await env.render('#/einstellungen', { caps: { 'settings.manage': true } });
+	assert.deepEqual(tabs(), ['Rules']);
+	assert.ok(env.calls.some(c => c.path === '/settings'));
+	const before = env.calls.length;
+	await env.render('#/einstellungen/regeln', { caps: { 'training.types.write': true } });
+	assert.equal(env.calls.length, before);
 });
 
 test('review ordering is pending first, newest training date first, then surname', async () => {
@@ -209,7 +221,7 @@ test('edit and reopen actions follow editor and approver ACLs independently', as
 test('migrated certificates are managed as normal training types and no FZ API is used', async () => {
 	const types = [{ id: 5, active: true, name: 'Führungszeugnis', is_fz: true, approver_users: [], approver_groups: [], viewer_users: [], viewer_groups: [], editor_users: [], editor_groups: [] }];
 	const env = setup({ types });
-	await env.render('#/schulungsarten', { caps: { 'training.types.write': true } });
+	await env.render('#/einstellungen', { caps: { 'training.types.write': true } });
 	assert.match(textOf(env.view), /Führungszeugnis/);
 	assert.equal(env.calls.some(c => c.path === '/fz' || c.path.startsWith('/fz/')), false);
 });
@@ -224,7 +236,7 @@ test('type form round-trips access lists and form-field modes', async () => {
 		approver_users: ['alice'], approver_groups: ['leiterrunde_schulung'],
 	}];
 	const env = setup({ types });
-	await env.render('#/schulungsarten', { caps: { 'training.types.write': true } });
+	await env.render('#/einstellungen', { caps: { 'training.types.write': true } });
 	await buttons(env.view, 'Edit')[0].click();
 	assert.match(textOf(env.view), /File upload/);
 	assert.match(textOf(env.view), /Visible/);
